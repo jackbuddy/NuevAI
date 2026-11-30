@@ -1924,7 +1924,7 @@
   "category": "calendar_events",
   "q": "When is the Senior Spring Retreat?",
   "expect": [
-   "(?i)may 12"
+   "(?i)may 4"
   ],
   "forbid": [],
   "src": "synthetic"

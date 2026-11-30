@@ -904,7 +904,10 @@ check("CLI: --sheet-json analyses a saved spreadsheets.get offline", p.returncod
 wf = (HERE / ".github" / "workflows" / "email-ingest.yml").read_text()
 check("workflow: Google secrets reach only the Drive step as env; timeout and concurrency kept; secrets never echoed", "GOOGLE_OAUTH_REFRESH_TOKEN: ${{ secrets.GOOGLE_OAUTH_REFRESH_TOKEN }}" in wf and wf.count("GOOGLE_OAUTH_CLIENT_ID:") == 1 and "timeout-minutes: 5" in wf
       and "cancel-in-progress: false" in wf and "run: echo" not in wf and "echo $" not in wf and "--only google" in wf and "--only email" in wf and 'cron: "*/30 * * * *"' in wf and "workflow_dispatch" in wf)
-check("CI runs this test file", "python test_share_ingest.py" in (HERE / ".github" / "workflows" / "ci.yml").read_text())
+_ci = (HERE / ".github" / "workflows" / "ci.yml").read_text()
+_runner = (HERE / "scripts" / "run_tests.py").read_text()
+# CI runs the offline files through the unit tier (scripts/run_tests.py), which lists this one; a direct "python test_share_ingest.py" step also counts
+check("CI runs this test file", "python test_share_ingest.py" in _ci or ("run_tests.py unit" in _ci and '"test_share_ingest.py"' in _runner.split("\nSLOW = [")[0]))
 
 
 # --- a repeated "Home schedule" table on the same tab lags behind the main table: its near-duplicate game must not become a second game

@@ -1,0 +1,64 @@
+name: Nightly subsystem and end-to-end tests
+
+# The slower tests, once a day (and on demand): everything that needs the live index or the deployed site.
+#   * scripts/run_tests.py slow   - failure drills with real retrieval and a faked model, LLM 401/403/5xx degradation, the retrieval regression
+#                                   checks (eval_retrieval.py, eval_quality.py --mode retrieval). Reads Supabase read-only; no AI quota is spent.
+#   * scripts/e2e-smoke.mjs       - the deployed site end to end (Vercel -> /api proxy -> Render -> Supabase): pages, the old-address redirect,
+#                                   the calendar (shape, no event listed twice), the chat (greeting, lunch line, validation, prompt injection),
+#                                   and that metrics stay closed. Every request carries x-nuevai-test, so it never counts as real usage.
+# The fast unit tier runs on every push and pull request in ci.yml. The golden-set quality gate stays in nightly-quality.yml.
+on:
+  schedule:
+    - cron: "30 9 * * *"       # 09:30 UTC, before nightly-quality (10:15) so the backend is already awake for it
+  workflow_dispatch:
+    inputs:
+      site:
+        description: "Site to smoke-test (default https://nuevaai.org)"
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nightly-tests
+  cancel-in-progress: false
+
+jobs:
+  subsystem:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+      SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+      ANALYTICS_DISABLED: "1"
+      GROQ_API_KEY: "ci-offline-dummy"      # the model is faked in these tests
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: |
+            requirements.txt
+            requirements-pipeline.txt
+      - run: pip install -r requirements.txt -r requirements-pipeline.txt
+      - name: Slow tier (live index, read-only)
+        run: python scripts/run_tests.py slow
+
+  e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      SITE: ${{ github.event.inputs.site }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+      - name: Wake the free backend (it sleeps when idle)
+        run: curl -fsS --max-time 120 --retry 4 --retry-delay 15 "${{ vars.BACKEND_URL || 'https://nuevai-backend.onrender.com' }}/health" > /dev/null
+      - name: Deployed-site smoke test
+        run: |
+          if [ -z "$SITE" ]; then unset SITE; fi
+          node --experimental-strip-types scripts/e2e-smoke.mjs

@@ -1,6 +1,8 @@
 name: CI
 
-# py_compile, retrieval checks (read-only Supabase SELECTs + the embed function, no LLM quota), offline tests, tsc, next build.
+# Fast checks on every push and pull request (no secrets, no network, no AI quota): py_compile, the offline Python unit tier (scripts/run_tests.py unit),
+# the frontend logic tests, tsc and next build. The slower subsystem / end-to-end tests that read the live index or the deployed site run nightly in
+# nightly-tests.yml (the same files, `scripts/run_tests.py slow` and scripts/e2e-smoke.mjs).
 on:
   pull_request:
   push:
@@ -16,10 +18,8 @@ concurrency:
 jobs:
   python:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 15
     env:
-      SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
-      SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
       ANALYTICS_DISABLED: "1"
       GROQ_API_KEY: "ci-offline-dummy"      # query_server builds its Groq client at import; the offline tests never call it (no real key in CI)
     steps:
@@ -33,23 +33,11 @@ jobs:
             requirements-pipeline.txt
       - run: pip install -r requirements.txt -r requirements-pipeline.txt
       - name: Compile every Python file
-        run: python -m compileall -q -x 'node_modules|\.next' . 
-      - name: Retrieval regression checks (reads the live index, read-only)
-        # Secrets are not given to PRs from forks; the step is skipped there instead of failing.
-        if: ${{ env.SUPABASE_URL != '' }}
-        run: python eval_retrieval.py
-      - name: Offline tests
-        run: |
-          python test_pipeline_fixes.py
-          python test_resilience.py
-          python test_email_ingest.py
-          python test_share_ingest.py
-          python test_lunch.py
-          python test_insights.py
-          python test_flagged.py
-          python test_data_coverage.py
-          python test_quality_fixes.py
-          python test_calendar.py
+        run: python -m compileall -q -x 'node_modules|\.next' .
+      - name: Every test file belongs to a tier
+        run: python scripts/run_tests.py check
+      - name: Unit tier (offline, ~1 minute)
+        run: python scripts/run_tests.py unit
 
   frontend:
     runs-on: ubuntu-latest
@@ -61,7 +49,7 @@ jobs:
           node-version: "22"
           cache: npm
       - run: npm ci
-      - name: Logic tests (scripts/*.test.mjs)
+      - name: Logic tests (scripts/*.test.mjs, pure functions, no DOM or network)
         run: for f in scripts/*.test.mjs; do node --experimental-strip-types "$f" || exit 1; done
       - run: npx tsc --noEmit
       - run: npx next build
