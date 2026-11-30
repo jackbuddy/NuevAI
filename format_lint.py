@@ -6,7 +6,7 @@ from collections import Counter
 URL = re.compile(r"https?://[^\s)\]>]+")
 MDLINK = re.compile(r"\[[^\]]+\]\((https?://[^)\s]+)\)")
 LINK_Q = re.compile(r"\b(sign ?up|register|registration|apply|book|tour|pay|form|link|where (do|can) i|how (do|can) i)\b", re.I)
-LEAK = re.compile(r"\b(chunk[_ ]?id|source:|sources:|according to the (context|documentation)|the context|\.pdf\b|\.md\b|school_\w+|\[\d+\]|\bdoc(ument)? \d+)", re.I)
+LEAK = re.compile(r"\b(chunk[_ ]?id|source:|sources:|according to the (context|documentation)|the context|\.pdf\b|\.md\b|school_\w+|\bdoc(ument)? \d+)|\[\d+\]", re.I)   # "[1]" is outside the \b group: \b never matches before "[" after a space
 FILLER = re.compile(r"^\s*(sure|certainly|of course|great question|absolutely|happy to help|as an ai|i'd be happy)\b", re.I)
 EMOJI = re.compile("[\U0001F300-\U0001FAFF☀-➿]")
 
