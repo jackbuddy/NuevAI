@@ -618,7 +618,7 @@ def with_lunch_note(answer: str, result: dict | None) -> str:
 
 FALLBACK_MODELS = [m.strip() for m in os.getenv("LLM_FALLBACKS", "openai/gpt-oss-20b,qwen/qwen3.8-27b").split(",") if m.strip()]
 LLM_BUDGET_S = float(os.getenv("LLM_BUDGET_S", "25"))     # total time the model chain may take before we degrade
-RETRYABLE_STATUS = {400, 404, 408, 413, 422, 429, 500, 502, 503, 504, 529}
+RETRYABLE_STATUS = {400, 401, 403, 404, 408, 413, 422, 429, 500, 502, 503, 504, 529}   # 401/403: a revoked or disabled key must degrade to the retrieved answer, not a 500
 
 
 def _retry_after(text: str) -> float:
