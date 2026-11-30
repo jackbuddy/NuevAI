@@ -74,3 +74,74 @@ def dedupe_events(rows: list[dict]) -> list[dict]:
                 continue
         out.append(r)
     return out
+
+
+_FILL = ("location", "description", "end_time", "start_time", "home_away", "division")
+
+
+def merge_for_display(rows: list[dict]) -> list[dict]:
+    """The Calendar tab's one-row-per-event view. Superseded rows never show; copies of the same team event from the public tab, a shared sheet
+    and/or an email collapse to the winner of dedupe_events, which then borrows any detail it lacks (the shared copy often has no location,
+    the public tab does) from the copies it replaced; and any other rows that are the same event to the minute (same date, title, start and
+    end) collapse to one. Two different practices on one day at different times stay separate. Order is preserved; rows are not modified."""
+    live = [r for r in rows if not (r.get("metadata") or {}).get("superseded")]
+    winners = dedupe_events(live)
+    won = {id(r) for r in winners}
+
+    def sheet_key(m: dict):
+        toks = team_tokens(m.get("summary", ""))
+        return (toks, m.get("event_date"), m.get("kind", ""), what(m.get("summary", ""), m.get("kind", ""))) if toks and m.get("source") == "calendar_sheet" and m.get("event_date") else None
+
+    losers: dict[tuple, list[dict]] = {}
+    for r in live:
+        k = sheet_key(r.get("metadata") or {})
+        if k is not None and id(r) not in won:
+            losers.setdefault(k, []).append(r)
+
+    out, seen = [], {}                                       # seen: (title, dates, place) -> rows kept so far
+    for r in winners:
+        m = dict(r.get("metadata") or {})
+        k = sheet_key(m)
+        for other in (losers.get(k, []) if k else []):
+            om = other.get("metadata") or {}
+            for f in _FILL:
+                if not m.get(f) and om.get(f):
+                    m[f] = om[f]
+        base = ((m.get("summary") or "").strip().lower(), m.get("event_date"), m.get("end_date"), (m.get("location") or "").strip().lower())
+        prev = next((p for p in seen.get(base, []) if _same_slot(p["metadata"], m)), None)
+        if prev is not None:                                # the same event listed twice (same minute, or one time window inside the other): keep one
+            pm = prev["metadata"]
+            if _span(m) > _span(pm):                        # keep the wider window (a 11:00-13:15 event, not its 11:30-12:30 copy)
+                for f in ("start_time", "end_time"):
+                    pm[f] = m.get(f)
+                for f in ("when", "time"):
+                    if m.get(f):
+                        pm[f] = m[f]
+            for f in _FILL:
+                if not pm.get(f) and m.get(f):
+                    pm[f] = m[f]
+            continue
+        row = {**r, "metadata": m}
+        seen.setdefault(base, []).append(row)
+        out.append(row)
+    return out
+
+
+def _mins(t) -> int | None:
+    m = re.fullmatch(r"(\d{1,2}):(\d{2})", str(t or ""))
+    return int(m.group(1)) * 60 + int(m.group(2)) if m else None
+
+
+def _span(m: dict) -> int:
+    a, b = _mins(m.get("start_time")), _mins(m.get("end_time"))
+    return (b - a) if a is not None and b is not None and b > a else 0
+
+
+def _same_slot(a: dict, b: dict) -> bool:
+    """Same start (and end) to the minute, or one timed window inside the other. Back-to-back sessions (16:30-17:00, then 17:00-18:30) are different."""
+    if (a.get("start_time"), a.get("end_time")) == (b.get("start_time"), b.get("end_time")):
+        return True
+    a0, a1, b0, b1 = _mins(a.get("start_time")), _mins(a.get("end_time")), _mins(b.get("start_time")), _mins(b.get("end_time"))
+    if None in (a0, a1, b0, b1):
+        return False
+    return (a0 <= b0 and b1 <= a1) or (b0 <= a0 and a1 <= b1)

@@ -21,6 +21,7 @@ import calendar_meta
 import settings
 from analytics import Analytics
 from cache import TTLCache
+import event_precedence
 import lunchline
 from answer_store import AnswerStore
 from rag import Retriever, build_context
@@ -1232,7 +1233,7 @@ def calendar_events(start: str = Query(..., alias="from"), to: str = Query(...),
     sb = get_supabase()
 
     def events_query():
-        qb = sb.table(settings.CHUNKS_TABLE).select("metadata").in_("metadata->>source", ["calendar", "calendar_sheet"]) \
+        qb = sb.table(settings.CHUNKS_TABLE).select("chunk_id,metadata").in_("metadata->>source", ["calendar", "calendar_sheet"]) \
             .gte("metadata->>end_date", start).lte("metadata->>event_date", to) \
             .order("metadata->>event_date").order("chunk_id")
         if category and re.fullmatch(r"[a-z_]{3,20}", category):
@@ -1242,7 +1243,8 @@ def calendar_events(start: str = Query(..., alias="from"), to: str = Query(...),
             if safe:
                 qb = qb.or_(f"metadata->>summary.ilike.%{safe}%,metadata->>location.ilike.%{safe}%")
         return qb
-    events = [calendar_event_out(r["metadata"]) for r in _paged(events_query(), min(limit, 1200))]
+    # one row per event: the public tab, a shared sheet and an email can all list the same game (event_precedence.merge_for_display)
+    events = [calendar_event_out(r["metadata"]) for r in event_precedence.merge_for_display(_paged(events_query(), min(limit, 1200)))]
     events.sort(key=lambda e: (e["event_date"] or "", e["start_time"] or ""))
     days = {}
     try:

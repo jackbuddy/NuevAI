@@ -95,7 +95,7 @@ export function fmtTime(hhmm: string | null): string {
   const ap = h >= 12 ? 'PM' : 'AM';
   return `${((h + 11) % 12) + 1}${m ? ':' + String(m).padStart(2, '0') : ''} ${ap}`;
 }
-export const timeLabel = (e: CalEvent) => (e.all_day ? 'All day' : e.end_time ? `${fmtTime(e.start_time)} – ${fmtTime(e.end_time)}` : fmtTime(e.start_time));
+export const timeLabel = (e: CalEvent) => (e.all_day ? 'All day' : e.end_time && e.end_time !== e.start_time ? `${fmtTime(e.start_time)} – ${fmtTime(e.end_time)}` : fmtTime(e.start_time));
 
 /** Does the event happen on this calendar day (multi-day events span days)? */
 export const onDay = (e: CalEvent, day: string) => e.event_date <= day && day <= e.end_date;
