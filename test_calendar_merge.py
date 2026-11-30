@@ -73,5 +73,10 @@ check("different start times are different games", len(E.merge_for_display([game
                                                                              game("cal-12", "US Girls Basketball - Game KIPP - Away", "2027-02-01", "17:30")])) == 2)
 check("home and away on one day are different games", len(E.merge_for_display([game("cal-13", "US Girls Basketball - Game KIPP - Away", "2027-02-01", "16:00", side="away"),
                                                                                 game("cal-14", "US Girls Basketball - Game KIPP - Home", "2027-02-01", "16:00", side="home")])) == 2)
+# ---- chat retrieval keeps the text in step
+fc = {"chunk_id": "cal-20", "content": "Title: x\nTime: 7:30 PM\nLocation: San Mateo High School", "metadata": game("cal-20", "US Boys Varsity Basketball - Game - Away", "2026-12-01", "19:30", "San Mateo High School")["metadata"]}
+sc = {"chunk_id": "share-aaaaaaaaaaaa-e9", "content": "Title: y\nTime: 7:30 PM (Pacific)", "metadata": game("share-aaaaaaaaaaaa-e9", "US Boys Basketball Varsity - Game San Mateo - Away", "2026-12-01", "19:30", "", source="calendar_sheet")["metadata"]}
+mg = E.merge_games([fc, sc])
+check("chat: one game, the opponent-naming text wins and carries the borrowed location", len(mg) == 1 and "Game San Mateo" in mg[0]["metadata"]["summary"] and "Title: y" in mg[0]["content"] and "Location: San Mateo High School" in mg[0]["content"], str(mg))
 print(f"{fails} failure(s)")
 raise SystemExit(1 if fails else 0)

@@ -207,6 +207,8 @@ def _merge_games(rows: list[dict]) -> list[dict]:
         if better or (bool(_opponent(m.get("summary", ""))) == bool(_opponent(km.get("summary", ""))) and _stamp(r) > _stamp(hit)):
             base, other = dict(m), km
             hit["chunk_id"], hit["metadata"] = r.get("chunk_id"), base
+            if "content" in r:
+                hit["content"] = r["content"]
         else:
             base, other = km, m
         for f in _FILL + ("summary",):
@@ -214,4 +216,13 @@ def _merge_games(rows: list[dict]) -> list[dict]:
                 base[f] = other[f]
         if not base.get("home_away") and other.get("home_away"):
             base["home_away"] = other["home_away"]
+    for k in kept:                                           # the text the model reads must carry the location the winner borrowed
+        loc = (k["metadata"].get("location") or "").strip()
+        if loc and isinstance(k.get("content"), str) and "Location:" not in k["content"]:
+            k["content"] = k["content"].rstrip() + f"\nLocation: {loc}"
     return kept
+
+
+def merge_games(rows: list[dict]) -> list[dict]:
+    """What chat retrieval uses: dedupe_events (sheet copies) plus the same game listed by the school feed under different words."""
+    return _merge_games(dedupe_events(rows))

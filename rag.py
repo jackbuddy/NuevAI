@@ -680,7 +680,7 @@ class Retriever:
                 .gte("metadata->>end_date", intent.start.isoformat()).lte("metadata->>event_date", intent.end.isoformat()) \
                 .or_(",".join(f"metadata->>summary.ilike.%{h}%" for h in intent.holidays)).limit(50).execute().data or []
             rows += [r for r in extra if r["chunk_id"] not in have and "basketball" not in (r["metadata"] or {}).get("summary", "").lower()]
-        rows = event_precedence.dedupe_events(rows)        # one copy of a team event listed by the public tab, a shared sheet and/or an email: newest source wins
+        rows = event_precedence.merge_games(rows)          # one copy of a game listed by the public tab, a shared sheet, an email and/or the school feed (even worded differently)
         rows.sort(key=lambda r: ((r["metadata"] or {}).get("event_date", ""), (r["metadata"] or {}).get("start_time") or ""))
         self.calendar_cache.set(key, rows)
         return rows
@@ -727,7 +727,7 @@ class Retriever:
             r = self.sb().table(settings.CHUNKS_TABLE).select("chunk_id,content,metadata").in_("metadata->>source", ["calendar", "calendar_sheet"]) \
                 .ilike("metadata->>summary", f"%{t}%").gte("metadata->>end_date", (today - timedelta(days=30)).isoformat()).limit(40).execute().data or []
             rows += [x for x in r if x["chunk_id"] not in {y["chunk_id"] for y in rows}]
-        rows = event_precedence.dedupe_events(rows)
+        rows = event_precedence.merge_games(rows)
         rows = [r for r in rows if len(rows) <= 12]           # a word that matches dozens of rows is not a name
         rows.sort(key=lambda r: ((r["metadata"] or {}).get("event_date", ""), (r["metadata"] or {}).get("start_time") or ""))
         self.calendar_cache.set(key, rows, ttl=600)
