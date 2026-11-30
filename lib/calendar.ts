@@ -77,6 +77,9 @@ export const CATEGORIES: { id: string; label: string; dot: string; chip: string;
 ];
 export const catMeta = (id: string) => CATEGORIES.find((c) => c.id === id) ?? CATEGORIES[CATEGORIES.length - 1];
 
+/** The same team is written two ways by different sources ("US Boys Basketball Varsity" / "US Boys Varsity Basketball"): compare the word sets. */
+export const teamCanon = (key: string) => key.split(' ').filter(Boolean).sort().join(' ');
+
 export const iso = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 export const SCHOOL_TZ = 'America/Los_Angeles';
 /** The current date/hour on the San Mateo campus, whatever timezone the visitor's device is in. */

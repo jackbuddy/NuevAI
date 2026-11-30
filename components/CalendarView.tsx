@@ -2,15 +2,14 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowUp, CalendarPlus, ChevronDown, ChevronLeft, ChevronRight, Clock, MapPin, MessageCircle, Search, SlidersHorizontal, Star, X, CalendarX2, Home, Plane } from 'lucide-react';
-import { CATEGORIES, CalEvent, DayInfo, appliesToCampus, cancelsClasses, catMeta, dayBadge, dayHeadline, downloadIcs, iso, onDay, parseISO, timeLabel, todayLA } from '@/lib/calendar';
+import { CATEGORIES, CalEvent, DayInfo, appliesToCampus, teamCanon, cancelsClasses, catMeta, dayBadge, dayHeadline, downloadIcs, iso, onDay, parseISO, timeLabel, todayLA } from '@/lib/calendar';
 import { loadCampus, type Campus } from '@/lib/chat';
 import { track } from '@/lib/analytics';
 import { Followed, getFollows, onFollowsChange, toggleFollow } from '@/lib/visit';
 import { parseTeam, type Team } from '@/lib/ux-logic';
 
 type View = 'month' | 'agenda';
-// the same team is written two ways by different sources ("US Boys Basketball Varsity" / "US Boys Varsity Basketball"): compare word sets
-const canon = (k: string) => k.split(' ').filter(Boolean).sort().join(' ');
+const canon = teamCanon;
 const PREFS_KEY = 'nuevai.cal.prefs';   // browser-only: the filters you last used, so the calendar stays the way you set it
 
 export function CalendarView({ onAsk }: { onAsk: (q: string) => void }) {
