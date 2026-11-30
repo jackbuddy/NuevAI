@@ -98,6 +98,7 @@ def merge_for_display(rows: list[dict]) -> list[dict]:
         if k is not None and id(r) not in won:
             losers.setdefault(k, []).append(r)
 
+    winners = _merge_games(winners)
     out, seen = [], {}                                       # seen: (title, dates, place) -> rows kept so far
     for r in winners:
         m = dict(r.get("metadata") or {})
@@ -145,3 +146,72 @@ def _same_slot(a: dict, b: dict) -> bool:
     if None in (a0, a1, b0, b1):
         return False
     return (a0 <= b0 and b1 <= a1) or (b0 <= a0 and a1 <= b1)
+
+
+_OPP_NOISE = {"high", "school", "hs", "the"}
+
+
+def _opponent(summary: str) -> frozenset:
+    """The opponent words of "<team> - Game <opponent> - Home|Away" ('San Mateo High School' and 'San Mateo' both give {san, mateo}); empty when the
+    title names none ("<team> - Game - Away": the feed puts the opponent in the location instead)."""
+    s = re.sub(r"\s+-\s+(?:home|away|neutral)\s*$", "", summary or "", flags=re.I)
+    m = re.search(r"-\s+Game\b\s*(.*)$", s, flags=re.I)
+    return frozenset(t for t in re.findall(r"[a-z0-9]+", (m.group(1) if m else "").lower()) if t not in _OPP_NOISE)
+
+
+_TEAM_NOISE = {"us", "ms", "ls", "nueva", "the", "team", "schedule", "tab", "sheet", "copy"}
+
+
+def _team_full(summary: str) -> frozenset:
+    """Every word of the team label ("MS (5th/6th - JVA) Boys' Basketball": 5th, 6th, jva, boys, basketball), order-free, so 'US Boys Varsity
+    Basketball' and 'US Boys Basketball Varsity' match while two different MS teams never do (team_tokens() cuts a label at the first ' - ')."""
+    team = re.split(r"\s+-\s+(?:Game|Practice|First|Last|CCS)\b", summary or "", maxsplit=1)[0]
+    return frozenset(t for t in re.findall(r"[a-z0-9]+", team.lower().replace("'", "")) if t not in _TEAM_NOISE)
+
+
+def _side(m: dict) -> str:
+    v = str(m.get("home_away") or "").lower()
+    return v if v in ("home", "away") else ""
+
+
+def _same_game(a: dict, b: dict) -> bool:
+    """The same game written by two sources: same team (word set), same day, same start time, and nothing that tells them apart. A missing
+    opponent, side or time matches anything; two named opponents match when one's words are inside the other's ('Cristo Rey' / 'Cristo Rey San
+    Jose Jesuit', 'Kehillah' / 'Kehillah Jewish School'); two different named opponents never do."""
+    if a.get("event_date") != b.get("event_date") or a.get("kind") != "game" or b.get("kind") != "game":
+        return False
+    ta, tb = _team_full(a.get("summary", "")), _team_full(b.get("summary", ""))
+    if not ta or ta != tb:
+        return False
+    if a.get("start_time") and b.get("start_time") and a["start_time"] != b["start_time"]:
+        return False
+    sa, sb = _side(a), _side(b)
+    if sa and sb and sa != sb:
+        return False
+    oa, ob = _opponent(a.get("summary", "")), _opponent(b.get("summary", ""))
+    return not oa or not ob or oa <= ob or ob <= oa
+
+
+def _merge_games(rows: list[dict]) -> list[dict]:
+    """One row per game across the feed, shared sheets and emails (their titles word the same game differently). The row that names the opponent
+    wins (then the newer source); it borrows the location and any other detail the other copy has. Order is preserved."""
+    kept: list[dict] = []
+    for r in rows:
+        m = r.get("metadata") or {}
+        hit = next((k for k in kept if _same_game(k["metadata"], m)), None) if m.get("kind") == "game" else None
+        if hit is None:
+            kept.append({**r, "metadata": dict(m)})
+            continue
+        km = hit["metadata"]
+        better = bool(_opponent(m.get("summary", ""))) and not _opponent(km.get("summary", ""))
+        if better or (bool(_opponent(m.get("summary", ""))) == bool(_opponent(km.get("summary", ""))) and _stamp(r) > _stamp(hit)):
+            base, other = dict(m), km
+            hit["chunk_id"], hit["metadata"] = r.get("chunk_id"), base
+        else:
+            base, other = km, m
+        for f in _FILL + ("summary",):
+            if f != "summary" and not base.get(f) and other.get(f):
+                base[f] = other[f]
+        if not base.get("home_away") and other.get("home_away"):
+            base["home_away"] = other["home_away"]
+    return kept

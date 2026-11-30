@@ -36,5 +36,42 @@ g2 = row("sheet-dddddddddddd", G, "2026-11-18", "19:00", None, "Nueva US Gym (Sa
 g3 = row("sheet-eeeeeeeeeeee", "US Girls Basketball Varsity - Game CSD Fremont - Home", "2026-11-17", "19:00", None, "Nueva US Gym (San Mateo)")
 check("different days or teams are never merged", len(E.merge_for_display([public, g2, g3])) == 3)
 check("order is preserved", [r["chunk_id"] for r in E.merge_for_display([g3, public, g2])] == ["sheet-eeeeeeeeeeee", "sheet-bbbbbbbbbbbb", "sheet-dddddddddddd"])
+
+# ---- the same game worded differently by the iCal feed ("cal-") and a shared sheet ("share-")
+def game(cid, summary, date, start, loc="", side="away", source="calendar"):
+    return row(cid, summary, date, start, None, loc, source=source, kind="game", home_away=side)
+
+def one(*rows):
+    out = E.merge_for_display(list(rows))
+    return out[0]["metadata"] if len(out) == 1 else None
+
+m = one(game("cal-1", "US Boys JV Basketball - Game San Mateo High School - Away", "2026-12-01", "16:30", "San Mateo High School"),
+        game("share-aaaaaaaaaaaa-e1", "US Boys Basketball JV - Game San Mateo - Away", "2026-12-01", "16:30", "", source="calendar_sheet"))
+check("'San Mateo High School' and 'San Mateo' are one game; the location survives", m is not None and m["location"] == "San Mateo High School", str(m))
+
+m = one(game("cal-2", "US Boys Varsity Basketball - Game - Away", "2027-02-04", "18:00", "Mountain View Academy"),
+        game("share-aaaaaaaaaaaa-e2", "US Boys Basketball Varsity - Game Mt. View Academy - Away", "2027-02-04", "18:00", "", source="calendar_sheet"))
+check("a feed title with no opponent matches the sheet's; the copy naming the opponent wins", m is not None and "Mt. View Academy" in m["summary"] and m["location"] == "Mountain View Academy", str(m))
+
+m = one(game("cal-3", "US Boys Varsity Basketball - Game - Home", "2026-12-14", "19:00", "SM Upper School Gym", "home"),
+        game("share-aaaaaaaaaaaa-e3", "US Boys Basketball Varsity - Game Hillsdale - Home", "2026-12-14", "19:00", "Nueva US Gym (San Mateo)", "home", source="calendar_sheet"))
+check("home games merge and keep the winner's own location", m is not None and "Hillsdale" in m["summary"] and m["location"] == "Nueva US Gym (San Mateo)", str(m))
+
+m = one(game("cal-4", "US Boys Basketball JV - Game Cristo Rey San Jose Jesuit - Away", "2027-01-07", "16:00", "Cristo Rey"),
+        game("share-aaaaaaaaaaaa-e4", "US Boys Basketball JV - Game Cristo Rey - Away", "2027-01-07", "16:00", "", source="calendar_sheet"))
+check("an opponent whose words are inside the other's ('Cristo Rey') is the same opponent", m is not None)
+
+two = E.merge_for_display([game("cal-5", "US Boys Basketball JV - Game CSD Fremont - Home", "2027-01-27", "16:00", "", "home"),
+                           game("cal-6", "US Boys Basketball JV - Game Cristo Rey - Home", "2027-01-27", "16:00", "", "home")])
+check("two different named opponents are two games", len(two) == 2)
+check("JV and varsity of the same sport are never merged", len(E.merge_for_display([game("cal-7", "US Boys Basketball JV - Game Pinewood - Away", "2026-12-08", "17:30"),
+                                                                                    game("cal-8", "US Boys Basketball Varsity - Game Pinewood - Away", "2026-12-08", "17:30")])) == 2)
+check("different MS teams with no opponent in the title are never merged", len(E.merge_for_display([
+    game("cal-9", "MS (5th/6th - JVA) Boys' Basketball  - Game - Away", "2026-11-12", "16:00", "The Harker School"),
+    game("cal-10", "MS (5th/6th - JVA) Girls' Soccer  - Game - Away", "2026-11-12", "16:00", "Woodside Priory")])) == 2)
+check("different start times are different games", len(E.merge_for_display([game("cal-11", "US Girls Basketball - Game KIPP - Away", "2027-02-01", "16:00"),
+                                                                             game("cal-12", "US Girls Basketball - Game KIPP - Away", "2027-02-01", "17:30")])) == 2)
+check("home and away on one day are different games", len(E.merge_for_display([game("cal-13", "US Girls Basketball - Game KIPP - Away", "2027-02-01", "16:00", side="away"),
+                                                                                game("cal-14", "US Girls Basketball - Game KIPP - Home", "2027-02-01", "16:00", side="home")])) == 2)
 print(f"{fails} failure(s)")
 raise SystemExit(1 if fails else 0)

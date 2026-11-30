@@ -1,7 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowUp, CalendarPlus, ChevronLeft, ChevronRight, Clock, MapPin, MessageCircle, Search, SlidersHorizontal, Star, X, CalendarX2, Home, Plane } from 'lucide-react';
+import { ArrowUp, CalendarPlus, ChevronDown, ChevronLeft, ChevronRight, Clock, MapPin, MessageCircle, Search, SlidersHorizontal, Star, X, CalendarX2, Home, Plane } from 'lucide-react';
 import { CATEGORIES, CalEvent, DayInfo, appliesToCampus, cancelsClasses, catMeta, dayBadge, dayHeadline, downloadIcs, iso, onDay, parseISO, timeLabel, todayLA } from '@/lib/calendar';
 import { loadCampus, type Campus } from '@/lib/chat';
 import { track } from '@/lib/analytics';
@@ -53,6 +53,14 @@ export function CalendarView({ onAsk }: { onAsk: (q: string) => void }) {
   const [homeOnly, setHomeOnly] = useState(false);      // hide away games
   const [teamsOpen, setTeamsOpen] = useState(false);
   const [teamQ, setTeamQ] = useState('');
+  const teamsRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {      // the team picker closes on Escape or a tap outside it
+    if (!teamsOpen) return;
+    const away = (e: Event) => { if (teamsRef.current && !teamsRef.current.contains(e.target as Node)) setTeamsOpen(false); };
+    const key = (e: KeyboardEvent) => { if (e.key === 'Escape') setTeamsOpen(false); };
+    document.addEventListener('pointerdown', away); document.addEventListener('keydown', key);
+    return () => { document.removeEventListener('pointerdown', away); document.removeEventListener('keydown', key); };
+  }, [teamsOpen]);
   useEffect(() => {
     try {
       const p = JSON.parse(localStorage.getItem(PREFS_KEY) ?? '{}');
@@ -207,51 +215,43 @@ export function CalendarView({ onAsk }: { onAsk: (q: string) => void }) {
           )}
         </div>
 
-        <section aria-label="My teams" className={`${filtersOpen ? 'block' : 'hidden'} surface mb-4 rounded-2xl p-3 sm:block`}>
+        <div ref={teamsRef} className={`${filtersOpen ? 'block' : 'hidden'} relative mb-4 sm:block`}>
           <div className="flex flex-wrap items-center gap-2">
-            <span className="inline-flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-brand-700"><Star className="h-3.5 w-3.5 fill-amber-400 text-amber-500" aria-hidden />My teams</span>
-            {follows.map((f) => (
-              <button key={f.key} type="button" onClick={() => toggleFollow(f)} aria-label={`Unfollow ${f.label}`}
-                      className="tap-h inline-flex items-center gap-1 rounded-full bg-amber-100 px-3 py-1 text-xs font-semibold text-amber-900 hover:bg-amber-200">{f.label}<X className="h-3 w-3" aria-hidden /></button>
-            ))}
-            <button type="button" onClick={() => { setTeamsOpen((o) => !o); track('calendar_teams_toggle', { open: !teamsOpen }); }} aria-expanded={teamsOpen}
-                    className="surface-2 tap-h rounded-full px-3 py-1 text-xs font-semibold text-brand-800 hover:bg-brand-500/10">{teamsOpen ? 'Done' : follows.length ? '+ Add team' : '+ Follow a team'}</button>
+            <button type="button" onClick={() => { setTeamsOpen((o) => !o); track('calendar_teams_toggle', { open: !teamsOpen }); }} aria-expanded={teamsOpen} aria-controls="cal-teams"
+                    className={`tap-h inline-flex items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-xs font-semibold transition ${follows.length ? 'border-amber-300 bg-amber-50 text-amber-900' : 'surface text-brand-800 hover:bg-[var(--surface-2)]'}`}>
+              <Star className={`h-3.5 w-3.5 ${follows.length ? 'fill-amber-400 text-amber-500' : ''}`} aria-hidden />My teams{follows.length > 0 && <span className="rounded-full bg-amber-200/70 px-1.5 text-[11px]">{follows.length}</span>}
+              <ChevronDown className={`h-3.5 w-3.5 transition ${teamsOpen ? 'rotate-180' : ''}`} aria-hidden />
+            </button>
             {follows.length > 0 && (
-              <label className="ink-2 tap-h ml-auto flex cursor-pointer items-center gap-2 text-xs font-medium">
+              <label className="ink-2 tap-h flex cursor-pointer items-center gap-2 text-xs font-medium">
                 <input type="checkbox" checked={onlyMine} onChange={(e) => { setOnlyMine(e.target.checked); track('calendar_only_mine', { on: e.target.checked }); }} className="h-4 w-4 accent-[var(--color-brand-600)]" />
                 Only my teams
               </label>
             )}
           </div>
-          {follows.length === 0 && !teamsOpen && <p className="ink-2 mt-1.5 text-xs">Follow a team to star its games, see what is next for it, and hide the rest.</p>}
           {teamsOpen && (
-            <div className="mt-3">
+            <div id="cal-teams" className="surface shadow-lift absolute left-0 z-30 mt-2 w-full max-w-md rounded-2xl p-3">
+              {follows.length > 0 && (
+                <div className="mb-3 flex flex-wrap gap-1.5">
+                  {follows.map((f) => (
+                    <button key={f.key} type="button" onClick={() => toggleFollow(f)} aria-label={`Unfollow ${f.label}`}
+                            className="tap-h inline-flex items-center gap-1 rounded-full bg-amber-100 px-3 py-1 text-xs font-semibold text-amber-900 hover:bg-amber-200">{f.label}<X className="h-3 w-3" aria-hidden /></button>
+                  ))}
+                </div>
+              )}
               <input value={teamQ} onChange={(e) => setTeamQ(e.target.value)} placeholder="Find a team (soccer, girls basketball…)" aria-label="Find a team" type="search"
                      className="surface-2 tap-h w-full rounded-full px-4 py-2 text-base outline-none focus:ring-4 focus:ring-brand-500/10 sm:text-sm" />
-              <div className="mt-2 flex max-h-44 flex-wrap gap-1.5 overflow-y-auto pr-1">
+              <div className="mt-2 flex max-h-52 flex-wrap gap-1.5 overflow-y-auto pr-1">
                 {teamHits.length === 0 && <p className="ink-2 px-1 py-2 text-xs">{teams.length === 0 ? 'Teams show up once the month has loaded.' : 'No team matches.'}</p>}
                 {teamHits.map((t) => { const on = followKeys.has(canon(t.key)); return (
                   <button key={t.key} type="button" onClick={() => toggleTeam(t)} aria-pressed={on}
                           className={`tap-h rounded-full px-3 py-1 text-xs font-semibold transition ${on ? 'bg-amber-100 text-amber-900' : 'surface-2 hover:bg-brand-500/10'}`}>{on ? '★ ' : ''}{t.label}</button>
                 ); })}
               </div>
+              <div className="mt-2 flex justify-end"><button type="button" onClick={() => setTeamsOpen(false)} className="tap-h rounded-full px-3 text-xs font-semibold text-brand-700 hover:bg-brand-100">Done</button></div>
             </div>
           )}
-          {nextGames.length > 0 && (
-            <ul aria-label="Next games for your teams" className="mt-3 grid gap-1.5 border-t hairline pt-3 sm:grid-cols-3">
-              {nextGames.map((e, i) => (
-                <li key={i}>
-                  <button type="button" onClick={() => { const d = parseISO(e.event_date); setCursor(new Date(d.getFullYear(), d.getMonth(), 1)); setSelected(e.event_date); track('calendar_next_game', { team: e.summary.slice(0, 40) }); }}
-                          className="surface-2 w-full rounded-xl px-3 py-2 text-left hover:bg-brand-500/10">
-                    <span className="block text-[11px] font-semibold uppercase tracking-wide text-brand-600">{parseISO(e.event_date).toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' })}{e.start_time ? ` · ${timeLabel(e)}` : ''}</span>
-                    <span className="wrap-any block text-[13px] font-semibold leading-snug">{e.summary.trim()}</span>
-                    {e.home_away && <span className="ink-2 text-[11px]">{e.home_away === 'home' ? 'Home' : 'Away'}</span>}
-                  </button>
-                </li>
-              ))}
-            </ul>
-          )}
-        </section>
+        </div>
 
         {state === 'error' && (
           <div role="alert" className="surface rounded-2xl p-8 text-center">
@@ -327,6 +327,22 @@ export function CalendarView({ onAsk }: { onAsk: (q: string) => void }) {
               })()}
               {dayEvents.length === 0 ? <Empty practicesHidden={!practices && events.some((e) => onDay(e, selected) && e.kind === 'practice')} /> :
                 <div className="space-y-2.5">{dayEvents.map((e, i) => <EventCard key={`${e.event_date}-${e.start_time}-${e.summary}-${i}`} e={e} onAsk={onAsk} followKeys={followKeys} />)}</div>}
+              {nextGames.length > 0 && (
+                <div className="mt-4 border-t hairline pt-3">
+                  <p className="mb-1.5 flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-amber-700"><Star className="h-3 w-3 fill-amber-400 text-amber-500" aria-hidden />Next for your teams</p>
+                  <ul aria-label="Next games for your teams" className="space-y-1">
+                    {nextGames.map((e, i) => (
+                      <li key={i}>
+                        <button type="button" onClick={() => { const d = parseISO(e.event_date); setCursor(new Date(d.getFullYear(), d.getMonth(), 1)); setSelected(e.event_date); track('calendar_next_game', { team: e.summary.slice(0, 40) }); }}
+                                className="w-full rounded-xl px-2 py-1.5 text-left hover:bg-brand-500/10">
+                          <span className="block text-[11px] font-semibold text-brand-600">{parseISO(e.event_date).toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' })}{e.start_time ? ` · ${timeLabel(e)}` : ''}{e.home_away ? ` · ${e.home_away === 'home' ? 'Home' : 'Away'}` : ''}</span>
+                          <span className="wrap-any block text-[13px] font-semibold leading-snug">{e.summary.trim()}</span>
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
             </aside>
           </div>
         )}
