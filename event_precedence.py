@@ -79,35 +79,45 @@ def dedupe_events(rows: list[dict]) -> list[dict]:
 _FILL = ("location", "description", "end_time", "start_time", "home_away", "division")
 
 
-def merge_for_display(rows: list[dict]) -> list[dict]:
-    """The Calendar tab's one-row-per-event view. Superseded rows never show; copies of the same team event from the public tab, a shared sheet
-    and/or an email collapse to the winner of dedupe_events, which then borrows any detail it lacks (the shared copy often has no location,
-    the public tab does) from the copies it replaced; and any other rows that are the same event to the minute (same date, title, start and
-    end) collapse to one. Two different practices on one day at different times stay separate. Order is preserved; rows are not modified."""
+def _sheet_key(m: dict):
+    toks = team_tokens(m.get("summary", ""))
+    return (toks, m.get("event_date"), m.get("kind", ""), what(m.get("summary", ""), m.get("kind", ""))) if toks and m.get("source") == "calendar_sheet" and m.get("event_date") else None
+
+
+def _dedupe_and_fill(rows: list[dict]) -> list[dict]:
+    """Superseded rows out; copies of one team event from the public tab / a shared sheet / an email collapse to dedupe_events' winner, which
+    borrows any detail it lacks (the shared copy often has no location) from the copies it replaced. Rows are copied, never modified."""
     live = [r for r in rows if not (r.get("metadata") or {}).get("superseded")]
     winners = dedupe_events(live)
     won = {id(r) for r in winners}
-
-    def sheet_key(m: dict):
-        toks = team_tokens(m.get("summary", ""))
-        return (toks, m.get("event_date"), m.get("kind", ""), what(m.get("summary", ""), m.get("kind", ""))) if toks and m.get("source") == "calendar_sheet" and m.get("event_date") else None
-
     losers: dict[tuple, list[dict]] = {}
     for r in live:
-        k = sheet_key(r.get("metadata") or {})
+        k = _sheet_key(r.get("metadata") or {})
         if k is not None and id(r) not in won:
             losers.setdefault(k, []).append(r)
-
-    winners = _merge_games(winners)
-    out, seen = [], {}                                       # seen: (title, dates, place) -> rows kept so far
+    out = []
     for r in winners:
         m = dict(r.get("metadata") or {})
-        k = sheet_key(m)
+        k = _sheet_key(m)
         for other in (losers.get(k, []) if k else []):
             om = other.get("metadata") or {}
             for f in _FILL:
                 if not m.get(f) and om.get(f):
                     m[f] = om[f]
+        out.append({**r, "metadata": m})
+    return out
+
+
+def merge_for_display(rows: list[dict]) -> list[dict]:
+    """The Calendar tab's one-row-per-event view. Superseded rows never show; copies of the same team event from the public tab, a shared sheet
+    and/or an email collapse to the winner of dedupe_events, which then borrows any detail it lacks (the shared copy often has no location,
+    the public tab does) from the copies it replaced; and any other rows that are the same event to the minute (same date, title, start and
+    end) collapse to one. Two different practices on one day at different times stay separate. Order is preserved; rows are not modified."""
+    winners = _dedupe_and_fill(rows)
+    winners = _merge_games(winners)
+    out, seen = [], {}                                       # seen: (title, dates, place) -> rows kept so far
+    for r in winners:
+        m = dict(r.get("metadata") or {})
         base = ((m.get("summary") or "").strip().lower(), m.get("event_date"), m.get("end_date"), (m.get("location") or "").strip().lower())
         prev = next((p for p in seen.get(base, []) if _same_slot(p["metadata"], m)), None)
         if prev is not None:                                # the same event listed twice (same minute, or one time window inside the other): keep one
@@ -225,4 +235,4 @@ def _merge_games(rows: list[dict]) -> list[dict]:
 
 def merge_games(rows: list[dict]) -> list[dict]:
     """What chat retrieval uses: dedupe_events (sheet copies) plus the same game listed by the school feed under different words."""
-    return _merge_games(dedupe_events(rows))
+    return _merge_games(_dedupe_and_fill(rows))

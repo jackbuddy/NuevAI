@@ -78,5 +78,11 @@ fc = {"chunk_id": "cal-20", "content": "Title: x\nTime: 7:30 PM\nLocation: San M
 sc = {"chunk_id": "share-aaaaaaaaaaaa-e9", "content": "Title: y\nTime: 7:30 PM (Pacific)", "metadata": game("share-aaaaaaaaaaaa-e9", "US Boys Basketball Varsity - Game San Mateo - Away", "2026-12-01", "19:30", "", source="calendar_sheet")["metadata"]}
 mg = E.merge_games([fc, sc])
 check("chat: one game, the opponent-naming text wins and carries the borrowed location", len(mg) == 1 and "Game San Mateo" in mg[0]["metadata"]["summary"] and "Title: y" in mg[0]["content"] and "Location: San Mateo High School" in mg[0]["content"], str(mg))
+# regression: chat (merge_games) used to drop the location when the winning sheet copy had none (found by test_event_properties)
+sa = {"chunk_id": "sheet-a1", "content": "Title: a\nTime: 5:30 PM", "metadata": game("sheet-a1", "US Boys Basketball JV - Game San Mateo - Away", "2026-12-01", "17:30", "San Mateo High School", source="calendar_sheet")["metadata"]}
+sb = {"chunk_id": "share-aaaaaaaaaaaa-e5", "content": "Title: b\nTime: 5:30 PM", "metadata": game("share-aaaaaaaaaaaa-e5", "US Boys Basketball JV - Game San Mateo - Away", "2026-12-01", "17:30", "", source="calendar_sheet")["metadata"]}
+sb["metadata"]["modified_time"] = "2026-11-29T10:00:00Z"
+rg = E.merge_games([sa, sb])
+check("regression: chat keeps the location of a replaced sheet copy", len(rg) == 1 and rg[0]["metadata"]["location"] == "San Mateo High School" and "Location: San Mateo High School" in rg[0]["content"], str(rg))
 print(f"{fails} failure(s)")
 raise SystemExit(1 if fails else 0)
