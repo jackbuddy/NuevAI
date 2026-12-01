@@ -30,6 +30,7 @@ UNIT = [
     "test_email_ingest.py",
     "test_share_ingest.py",
     "test_lunch.py",
+    "test_lunch_site.py",          # lunch discovery from the cafe site's widget (real response fixture), Pre-K ignored, iCal fallback, soft failures
     "test_insights.py",
     "test_flagged.py",
     "test_data_coverage.py",

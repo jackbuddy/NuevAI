@@ -8,9 +8,13 @@ positions of the characters (pdfplumber), never from extract_text(), which inter
 
 Where the PDFs come from, in order of precedence (per campus and month):
   1. manual drop   data/pipeline/manual_docs/lunch/<campus>_<YYYY>-<MM>.pdf   (campus = san_mateo | hillsborough), e.g. san_mateo_2026-11.pdf
-  2. discovery     the cafe site embeds a public Google Calendar whose month events carry the PDFs as attachments; its public iCal feed is
-                   read (one GET) and each attachment is downloaded from Google Drive (one GET per file). Fails soft: nothing found -> the
-                   rows already indexed stay in place and the app says the month "isn't posted yet".
+  2. the cafe site  https://nuevaschoolcafe.com shows its menus in an embedded calendar widget (the "Private Google Calendars" WordPress plugin):
+                   the page is read for the widget's nonce and calendar id, then the widget's own request (POST wp-admin/admin-ajax.php,
+                   action pgc_ajax_get_calendar) returns the month events with their PDFs attached. Each event is classified by its own
+                   title and attachment name: San Mateo and Hillsborough are kept individually, Pre-K/K is ignored. Each PDF is then
+                   downloaded from Google Drive by its file id (one GET per file; no other URL from the page is ever fetched).
+  3. iCal feed     the same Google Calendar's public iCal feed, only for a campus/month the site did not give (it can be rate limited).
+                   Fails soft at every step: nothing found -> the rows already indexed stay in place and the app says the month "isn't posted yet".
 
 Each day becomes one chunk `lunch-<campus>-<YYYYMMDD>` (source "lunch"): the dishes exactly as listed, grouped under the cafe's own
 section names ("Earthly Selections", "Plant Inspired", ...). Days whose cell holds a picture instead of a menu (no school, professional
@@ -43,7 +47,7 @@ MANUAL_DIR = config.DATA_DIR / "manual_docs" / "lunch"
 AUTO_DIR = config.DATA_DIR / "lunch" / "downloads"
 PARSED_DIR = config.DATA_DIR / "lunch" / "parsed"
 LUNCH_FILE = config.LUNCH_FILE
-MAX_PDF_BYTES = 6_000_000
+MAX_PDF_BYTES = 25_000_000     # the December 2026 San Mateo export is 16 MB (embedded images); a cap still stops a runaway download
 MIN_DAYS = 8                 # a month with fewer day cells than this is a broken parse, not a menu
 MONTHS = {m: i + 1 for i, m in enumerate("january february march april may june july august september october november december".split())}
 
@@ -76,7 +80,7 @@ def _segments(page, page_idx: int, edges: list[float]) -> list[dict]:
             text = re.sub(r"\s+", " ", "".join(c["text"] for c in cur)).strip()
             if text:
                 body = [c for c in cur if c["text"].strip()]
-                segs.append({"text": text, "x": cur[0]["x0"], "y": cur[0]["top"] + page_idx * PAGE_H, "page": page_idx,
+                segs.append({"text": text, "x": cur[0]["x0"], "x1": cur[-1]["x1"], "y": cur[0]["top"] + page_idx * PAGE_H, "page": page_idx,
                              "bold": all("bold" in c["fontname"].lower() for c in body) if body else False,
                              "size": cur[0]["size"]})
             cur = []
@@ -203,7 +207,10 @@ def parse_pdf(path) -> dict:
         y0 = wk[0]["y"] - 1
         y1 = weeks[wi + 1][0]["y"] - 1 if wi + 1 < len(weeks) else foot_y
         for n in wk:
-            c = next((i for i in range(5) if edges[i] < n["x"] + 6 <= edges[i + 1] + 3), None)        # the number is right-aligned in its cell
+            # the number is right-aligned in its cell, so its RIGHT edge sits at the cell's right rule (a single digit's left edge + 6 can overshoot
+            # the rule by a fraction of a point: the December 2026 San Mateo PDF put the 3 and the 7 in the wrong column that way)
+            right = n.get("x1", n["x"] + 6)
+            c = next((i for i in range(5) if edges[i] < right <= edges[i + 1] + 3), None)
             if c is None:
                 warnings.append(f"date number {n['text']} is not inside a column")
                 continue
@@ -330,27 +337,135 @@ def target_months(today: date) -> list[str]:
     return [today.strftime("%Y-%m"), nxt.strftime("%Y-%m")]
 
 
-def discover(today: date, log=print) -> tuple[list[dict], list[str]]:
-    """-> (found menus for this and next month, problems). One GET for the feed. Never raises."""
-    problems = []
+CAFE_PAGE = "https://nuevaschoolcafe.com/"
+CAFE_AJAX = "https://nuevaschoolcafe.com/wp-admin/admin-ajax.php"
+CAFE_CALENDAR_ID = "egnhnsunit@gmail.com"
+CAL_ID_RX = re.compile(r"^[\w.+-]+@[\w.-]+$")
+MONTH_WORDS = {m[:3]: n for m, n in MONTHS.items()}
+
+
+def _post(url: str, fields: dict, **kw):
+    """Multipart POST, exactly the form the widget's own JavaScript sends (FormData)."""
+    import requests
+    return requests.post(url, files={k: (None, str(v)) for k, v in fields.items()}, timeout=30, headers={"User-Agent": config.USER_AGENT}, **kw)
+
+
+def parse_widget_page(html: str) -> dict:
+    """The calendar widget's settings from the cafe page: {nonce, ajax_url, calendar_ids}. Raises when the widget is not on the page."""
+    m = re.search(r"pgc_object\s*=\s*(\{.*?\})\s*;", html, flags=re.S)
+    cfg = {}
+    if m:
+        try:
+            cfg = json.loads(m.group(1))
+        except ValueError:
+            cfg = {}
+    nonce = cfg.get("nonce") if isinstance(cfg.get("nonce"), str) else None
+    if not nonce:
+        nm = re.search(r'"nonce"\s*:\s*"([0-9A-Za-z]{6,40})"', html)
+        nonce = nm.group(1) if nm else None
+    if not nonce:
+        raise RuntimeError("the menu widget is not on the page (no nonce)")
+    ajax = cfg.get("ajax_url") if isinstance(cfg.get("ajax_url"), str) else CAFE_AJAX
+    if not ajax.startswith("https://nuevaschoolcafe.com/"):         # never post anywhere but the cafe's own site
+        ajax = CAFE_AJAX
+    ids = []
+    for raw in re.findall(r"data-calendarids='(\[.*?\])'", html):
+        try:
+            ids += [i for i in json.loads(raw) if isinstance(i, str) and CAL_ID_RX.match(i)]
+        except ValueError:
+            pass
+    return {"nonce": nonce, "ajax_url": ajax, "calendar_ids": list(dict.fromkeys(ids)) or [CAFE_CALENDAR_ID]}
+
+
+def month_of_event(title: str, attach_title: str, start: str) -> str | None:
+    """YYYY-MM for a menu event: the month and year the file's name or the event title spells out ("December Menu US 2026", "Menu Nov-2026"),
+    else the month of the event's start date. (The parsed PDF's own header is checked again later, so a wrong guess is refused, never ingested.)"""
+    for text in (attach_title, title):
+        m = re.search(r"\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?[\s-]*(?:(?:menu|us|hillsborough)\W+)*(20\d{2})\b", text or "", flags=re.I)
+        if m:
+            return f"{m.group(2)}-{MONTH_WORDS[m.group(1).lower()]:02d}"
+    return start[:7] if re.match(r"\d{4}-\d{2}", start or "") else None
+
+
+def parse_widget_events(payload: dict) -> list[dict]:
+    """The widget's JSON ({items: [{title, start, attachments: [{title, fileId, mimeType}]}]}) -> [{campus, month, summary, filename, file_id}].
+    San Mateo and Hillsborough are classified individually from the event title and the attachment's name; Pre-K/K is dropped; only PDFs
+    with a plausible Google Drive file id are kept."""
+    out = []
+    for it in payload.get("items") or []:
+        if not isinstance(it, dict):
+            continue
+        title = str(it.get("title") or "")
+        for a in it.get("attachments") or []:
+            if not isinstance(a, dict):
+                continue
+            name = str(a.get("title") or "")
+            fid = a.get("fileId") if isinstance(a.get("fileId"), str) else drive_id(str(a.get("fileUrl") or ""))
+            if not fid or not re.fullmatch(r"[\w-]{20,}", fid) or not (str(a.get("mimeType") or "").endswith("pdf") or name.lower().endswith(".pdf")):
+                continue
+            if re.search(r"pre[\s-]*k|kindergarten", f"{title} {name}", re.I):
+                continue                                          # Pre-K/K has its own menu, which this stage does not read
+            campus = classify_event(title) or classify_event(name)
+            month = month_of_event(title, name, str(it.get("start") or ""))
+            if campus and month:
+                out.append({"campus": campus, "month": month, "summary": title.strip(), "filename": name, "file_id": fid})
+    return out
+
+
+def _iso_offset(d: date) -> str:
+    from zoneinfo import ZoneInfo
+    return datetime(d.year, d.month, d.day, tzinfo=ZoneInfo("America/Los_Angeles")).isoformat()
+
+
+def discover_site(today: date) -> list[dict]:
+    """Menus listed by the cafe site's own calendar widget for this and next month. Raises on any failure (discover() turns that into a problem)."""
+    page = _get(CAFE_PAGE)
+    page.raise_for_status()
+    cfg = parse_widget_page(page.text)
+    first = today.replace(day=1)
+    after_next = (first + timedelta(days=62)).replace(day=1)
+    r = _post(cfg["ajax_url"], {"_ajax_nonce": cfg["nonce"], "action": "pgc_ajax_get_calendar", "start": _iso_offset(first), "end": _iso_offset(after_next),
+                                 "timeZone": "America/Los_Angeles", "thisCalendarids": ",".join(cfg["calendar_ids"]), "isPublic": 1})
+    r.raise_for_status()
     try:
-        r = _get(CAFE_ICAL)
-        r.raise_for_status()
-        if "BEGIN:VCALENDAR" not in r.text[:300]:
-            raise RuntimeError("not an iCal feed")
-        menus = parse_ical_menus(r.text)
-    except Exception as e:
-        return [], [f"cafe calendar unreachable ({type(e).__name__}: {str(e)[:80]})"]
+        payload = r.json()
+    except ValueError:
+        raise RuntimeError("the menu widget answered with something that is not JSON")
+    if not isinstance(payload, dict) or "error" in payload:
+        raise RuntimeError(f"the menu widget returned an error: {str(payload.get('error') if isinstance(payload, dict) else payload)[:80]}")
+    return parse_widget_events(payload)
+
+
+def discover(today: date, log=print) -> tuple[list[dict], list[str]]:
+    """-> (found menus for this and next month, problems). The cafe site's widget first; the iCal feed only for what the site did not give. Never raises."""
+    problems = []
     want = set(target_months(today))
     best: dict[tuple, dict] = {}
-    for m in menus:
-        if m["month"] in want:
-            best.setdefault((m["campus"], m["month"]), m)        # the first attachment of the month wins (events are not edited in place)
+
+    def take(menus: list[dict], via: str):
+        for m in menus:
+            if m["month"] in want:
+                best.setdefault((m["campus"], m["month"]), {**m, "via": via})     # the first attachment of the month wins (events are not edited in place)
+
+    try:
+        take(discover_site(today), "site")
+    except Exception as e:
+        problems.append(f"cafe site menu widget unavailable ({type(e).__name__}: {str(e)[:80]})")
+    gaps = [(c, mo) for c in CAMPUSES for mo in sorted(want) if (c, mo) not in best]
+    if gaps:
+        try:
+            r = _get(CAFE_ICAL)
+            r.raise_for_status()
+            if "BEGIN:VCALENDAR" not in r.text[:300]:
+                raise RuntimeError("not an iCal feed")
+            take(parse_ical_menus(r.text), "ical")
+        except Exception as e:
+            problems.append(f"cafe calendar feed unreachable ({type(e).__name__}: {str(e)[:80]})")
     found = list(best.values())
     for cm in [(c, mo) for c in CAMPUSES for mo in sorted(want)]:
         if cm not in best:
-            problems.append(f"no {cm[0]} menu for {cm[1]} on the cafe calendar")
-    log(f"  lunch discovery: {len(found)} menu link(s) for {sorted(want)}")
+            problems.append(f"no {cm[0]} menu for {cm[1]} on the cafe site")
+    log(f"  lunch discovery: {len(found)} menu link(s) for {sorted(want)} ({', '.join(sorted({m['via'] for m in found})) or 'none'})")
     return found, problems
 
 
@@ -364,8 +479,10 @@ def download(menu: dict, log=print) -> Path | None:
     try:
         r = _get(DRIVE_DOWNLOAD.format(id=menu["file_id"]))
         data = r.content
-        if r.status_code != 200 or not data.startswith(b"%PDF") or len(data) > MAX_PDF_BYTES:
+        if r.status_code != 200 or not data.startswith(b"%PDF"):
             raise RuntimeError(f"HTTP {r.status_code}, {len(data)} bytes, not a PDF")
+        if len(data) > MAX_PDF_BYTES:
+            raise RuntimeError(f"{len(data)} bytes is over the {MAX_PDF_BYTES} byte limit")
     except Exception as e:
         log(f"  could not download {menu['campus']} {menu['month']}: {type(e).__name__}: {str(e)[:80]}")
         return None
@@ -424,7 +541,7 @@ def run(log=print, today: date | None = None, discover_online: bool = True) -> d
         for m in found:
             p = download(m, log)
             if p:
-                jobs[(m["campus"], m["month"])] = {"path": p, "pdf_name": m["filename"] or p.name, "source_url": DRIVE_VIEW.format(id=m["file_id"]), "via": "discovery"}
+                jobs[(m["campus"], m["month"])] = {"path": p, "pdf_name": m["filename"] or p.name, "source_url": DRIVE_VIEW.format(id=m["file_id"]), "via": m.get("via", "discovery")}
             else:
                 problems.append(f"download failed for {m['campus']} {m['month']}")
     manual, probs = manual_files()

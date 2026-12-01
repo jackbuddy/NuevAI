@@ -549,11 +549,12 @@ gets = []
 orig_get = lunch._get
 lunch._get = lambda url, **kw: (gets.append(url), Resp(ICS))[1]
 found, probs = lunch.discover(date(2026, 10, 25))
-check("discovery: one GET for the feed, picks this month's menus, reports the missing November ones", len(gets) == 1 and {(m["campus"], m["month"]) for m in found} == {("san_mateo", "2026-10"), ("hillsborough", "2026-10")}
+# the cafe site is tried first (here its page is not the widget page, so that fails soft), then ONE GET for the iCal feed supplies the menus
+check("discovery: falls back to one GET of the feed, picks this month's menus, reports the missing November ones", gets == [lunch.CAFE_PAGE, lunch.CAFE_ICAL] and {(m["campus"], m["month"]) for m in found} == {("san_mateo", "2026-10"), ("hillsborough", "2026-10")}
       and any("2026-11" in p for p in probs), (gets, found, probs))
 lunch._get = lambda url, **kw: (_ for _ in ()).throw(ConnectionError("no network"))
 found, probs = lunch.discover(date(2026, 10, 25))
-check("discovery: network failure fails soft (nothing found, a problem is reported)", found == [] and probs and "unreachable" in probs[0], probs)
+check("discovery: network failure fails soft (nothing found, a problem is reported for the site and for the feed)", found == [] and any("widget unavailable" in p for p in probs) and any("unreachable" in p for p in probs), probs)
 lunch._get = orig_get
 
 with tempfile.TemporaryDirectory() as td:
@@ -700,6 +701,26 @@ A = audit_for(mism)
 check("audit lunch: record text that disagrees with its items is reported", any("items" in m for g in A.g for _, m in A.g[g]["bad"]))
 A = audit_for([])
 check("audit lunch: no lunch rows at all is a skip, not a failure", all(A.status(g) in ("SKIP", "ok") for g in A.g))
+
+# ------------------------------------------------------------------ regression: a date number flush against its cell's right rule (December 2026 San Mateo PDF)
+def flush_pdf():
+    """Mon 5 and Thu 8 with their numbers right-aligned so close to the cell's right rule that left edge + 6 overshoots the rule by a fraction of a point
+    (the December 2026 export did this: '3' landed in Friday's column and '7' in Tuesday's, so the whole month was refused)."""
+    chars = []
+    for col, number in ((0, 5), (3, 8)):
+        chars += run_chars(str(number), EDGES[col + 1] - 2.9, 60.0, True)                       # right edge 0.1 pt past the rule
+        for i, t in enumerate(["Tomato Basil", "Cheese Raviolis, House", "Made Marinara Sauce"]):
+            chars += run_chars(t, EDGES[col] + 3, 68.0 + 6 * i, False)
+    # fill the month so the stage's own minimum would not matter here: parse_pdf itself only needs the grid
+    page0 = header_page("Nueva School - San Mateo Campus US and Faculty Menu", "October 2026 Cafe Lunch Hours: 11:00am - 1:00 pm", [], [], chars)
+    foot = run_chars("Epicurean Group at Nueva Schools", 20.0, 400.0, True)
+    return [FakePage(rects=page0.rects, chars=page0.chars + foot, images=[], words=page0.extract_words())]
+
+
+with fake_pdfplumber(flush_pdf()):
+    fl = lunch.parse_pdf("x.pdf")
+check("regression: numbers flush against the cell's right rule land in their own column (no 'sits in column' warning)", not fl["warnings"] and [d["date"] for d in fl["days"]] == ["2026-10-05", "2026-10-08"], (fl["warnings"], [d["date"] for d in fl["days"]]))
+check("regression: segments carry their right edge", all("x1" in sg for sg in lunch._segments(flush_pdf()[0], 0, EDGES)))
 
 print()
 print(f"{len(FAILS)} failed" if FAILS else "all lunch tests passed")

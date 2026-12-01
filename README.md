@@ -156,8 +156,11 @@ only and marks it `removed` until it changes), `python scripts/email_ingest.py -
 ### Cafe lunch menu (`pipeline/lunch.py`, `lunch_lookup.py`, `GET /lunch`)
 The cafe (Epicurean Group, <https://nuevaschoolcafe.com/#our-menu>) posts one PDF per campus per month: San Mateo ("San Mateo US and Faculty Menu", the
 Upper School campus) and Hillsborough ("Lower and Middle School"; the separate PreK-K menu is not read). The daily `refresh-knowledge-base.yml` run has a
-`lunch` stage: one GET of the cafe's public Google Calendar feed (the menu widget on the page; each month's PDF is attached to an event), one GET per
-Drive file, then the PDF is parsed (pdfplumber, in `requirements-pipeline.txt`) into one record per campus per day: `lunch-<campus>-<YYYYMMDD>` with
+`lunch` stage: the cafe PAGE is read for its menu widget (a calendar plugin: the page gives a nonce and the calendar id), then the widget's own request
+(`POST wp-admin/admin-ajax.php`, `action=pgc_ajax_get_calendar`) returns this and next month's events with each PDF attached; San Mateo and Hillsborough are
+classified individually from the event title and the file name and Pre-K/K is dropped (`pipeline/lunch.py: discover_site`). The cafe calendar's public iCal feed is only
+the fallback for a campus/month the site did not give (Google rate-limits it with HTTP 429 from CI). Then one GET per Drive file (by file id only; the 16 MB
+December San Mateo export needed the size cap raised to 25 MB), then the PDF is parsed (pdfplumber, in `requirements-pipeline.txt`) into one record per campus per day: `lunch-<campus>-<YYYYMMDD>` with
 `metadata.source=lunch`, `campus`, `event_date`, `month`, `closed`, `items` (the dishes exactly as listed, under the cafe's own section names), the PDF link,
 and the usual freshness fields. Days where the PDF shows a picture instead of a menu (no school, professional day) are `closed` records. **No dietary tag is
 ever inferred**: the PDF's key (vegetarian, vegan, gluten free, ...) is a row of icons that is not attached to dishes, so the assistant says so and sends
@@ -175,7 +178,7 @@ allergy questions to the cafe; every lunch answer ends with "The menu can change
   `data/pipeline/manual_docs/lunch/san_mateo_2026-11.pdf` and `.../hillsborough_2026-11.pdf` (`<campus>_<YYYY>-<MM>.pdf`; a drop wins over a download; a file whose own header names a
   different campus or month is refused), then `python run_pipeline.py --stages lunch,chunk,index --only-source lunch` (add `--no-lunch-download` to skip the network; `--dry-run` first).
   Past months are never deleted automatically; `--prune` removes a campus's old months only when that run produced new menus for the same campus.
-- **Checks:** `python test_lunch.py` (offline), the `lunch` cases in `eval_retrieval.py` / `eval_golden.json` (they name October 2026 facts: when that month is pruned the retrieval cases
+- **Checks:** `python test_lunch.py` and `python test_lunch_site.py` (offline; the second replays the widget's real response), the `lunch` cases in `eval_retrieval.py` / `eval_golden.json` (they name October 2026 facts: when that month is pruned the retrieval cases
   skip themselves; refresh the golden facts from the new PDFs), and the `lunch.*` groups of `scripts/audit_data.py` (every weekday of a posted month present, no duplicate dates, valid campus,
   freshness metadata, index equals the parsed PDF; "lunch served on a no-classes day" is listed as information only).
 
