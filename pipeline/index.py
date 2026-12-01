@@ -228,6 +228,23 @@ def prunable_lunch(i: str, source, lunch_campuses: set) -> bool:
     return freshness.lunch_campus(i) in lunch_campuses
 
 
+TOMBSTONES_FILE = Path(__file__).with_name("tombstones.txt")
+
+
+def load_tombstones(path: Path = TOMBSTONES_FILE) -> set[str]:
+    """Chunk ids the owner deleted from the table on purpose (duplicates, replaced captures, a row with a shared login): the chunker still
+    produces them, so without this list the next full index run would embed and insert them again. One id per line; # starts a comment."""
+    try:
+        return {ln.split("#")[0].strip() for ln in path.read_text(encoding="utf-8").splitlines() if ln.split("#")[0].strip()}
+    except OSError:
+        return set()
+
+
+def apply_tombstones(chunks: list[dict], tombstones: set[str] | None = None) -> list[dict]:
+    dead = load_tombstones() if tombstones is None else tombstones
+    return [c for c in chunks if c["chunk_id"] not in dead]
+
+
 def run(prune=False, prune_legacy=False, dry_run=False, log=print, keep_expired=False, only_source: str | None = None, additive_only=False) -> dict:
     """only_source (e.g. "lunch") restricts the whole plan (embed, patch, flag, prune) to rows of that source, so one stage can be indexed
     without touching anything else (a comma-separated list is accepted: "school_facts,school_canonical").
@@ -235,6 +252,7 @@ def run(prune=False, prune_legacy=False, dry_run=False, log=print, keep_expired=
     no superseded flag, no expired-calendar delete, no prune. It is how new knowledge goes into the live table that the site reads."""
     chunks = json.loads(config.CHUNKS_FILE.read_text(encoding="utf-8"))
     chunks = list({c["chunk_id"]: c for c in chunks}.values())          # one row per id
+    chunks = apply_tombstones(chunks)                                   # rows deleted on purpose stay deleted (pipeline/tombstones.txt)
     if only_source:
         wanted = {x.strip() for x in only_source.split(",") if x.strip()}
         chunks = [c for c in chunks if c["metadata"].get("source") in wanted]

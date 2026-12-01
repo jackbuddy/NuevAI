@@ -142,4 +142,20 @@ check("valid_grade: boundaries 9 and 12, strings, junk", followup.valid_grade(9)
 check("apply_grade: no grade or a grade-insensitive question changes nothing", followup.apply_grade("what's for lunch", 11) == "what's for lunch" and followup.apply_grade("which advisory am I in", None) == "which advisory am I in")
 check("apply_grade: grade-sensitive questions get the grade (and never twice)", (lambda q: followup.apply_grade(q, 11) == followup.apply_grade(q, 11))("which advisory am I in"))
 
+# ------------------------------------------------------------------ index tombstones (rows deleted on purpose stay deleted)
+import tempfile
+from pathlib import Path
+from pipeline import index as pindex
+
+with tempfile.TemporaryDirectory() as d:
+    f = Path(d) / "t.txt"
+    f.write_text("# header comment\nabc-0001  # a duplicate\n\n   \ndef-0002\n#ghi-0003\n", encoding="utf-8")
+    check("tombstones: ids are read, comments and blank lines ignored", pindex.load_tombstones(f) == {"abc-0001", "def-0002"}, pindex.load_tombstones(f))
+    check("tombstones: a missing file means none (never an error)", pindex.load_tombstones(Path(d) / "nope.txt") == set())
+chunks = [{"chunk_id": "abc-0001"}, {"chunk_id": "keep-1"}, {"chunk_id": "def-0002"}]
+check("tombstones: tombstoned chunks are dropped from the plan, the rest kept in order", [c["chunk_id"] for c in pindex.apply_tombstones(chunks, {"abc-0001", "def-0002"})] == ["keep-1"])
+check("tombstones: an empty list keeps everything and the input list is not modified", len(pindex.apply_tombstones(chunks, set())) == 3 and len(chunks) == 3)
+real = pindex.load_tombstones()
+check("tombstones: the committed list is non-empty, has only plausible chunk ids and no duplicates", len(real) > 100 and all(len(x) >= 8 and " " not in x for x in real) and len(real) == len([l for l in pindex.TOMBSTONES_FILE.read_text().splitlines() if l and not l.startswith("#")]))
+
 T.done()
