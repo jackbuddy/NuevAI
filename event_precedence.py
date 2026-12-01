@@ -138,6 +138,14 @@ def merge_for_display(rows: list[dict]) -> list[dict]:
     return out
 
 
+def _clock(t) -> str:
+    m = _mins(t)
+    if m is None:
+        return str(t)
+    h, mm = divmod(m, 60)
+    return f"{(h + 11) % 12 + 1}{':%02d' % mm if mm else ''} {'PM' if h >= 12 else 'AM'}"
+
+
 def _mins(t) -> int | None:
     m = re.fullmatch(r"(\d{1,2}):(\d{2})", str(t or ""))
     return int(m.group(1)) * 60 + int(m.group(2)) if m else None
@@ -179,6 +187,19 @@ def _team_full(summary: str) -> frozenset:
     return frozenset(t for t in re.findall(r"[a-z0-9]+", team.lower().replace("'", "")) if t not in _TEAM_NOISE)
 
 
+def _opponent_of(m: dict) -> frozenset:
+    """The opponent for matching: the title's, else (for an away game, where the feed puts the opponent's school in the location) the location's words."""
+    o = _opponent(m.get("summary", ""))
+    if o or _side(m) != "away":
+        return o
+    return frozenset(t for t in re.findall(r"[a-z0-9]+", str(m.get("location") or "").lower()) if t not in _OPP_NOISE)
+
+
+def _is_jv(m: dict) -> bool:
+    """JV is sometimes only in the opponent text ("US Girls Basketball - Game JV - KIPP - JV - Away"), so look at the whole title."""
+    return bool(re.search(r"\b(jv|junior varsity)\b", str(m.get("summary") or ""), re.I))
+
+
 def _side(m: dict) -> str:
     v = str(m.get("home_away") or "").lower()
     return v if v in ("home", "away") else ""
@@ -191,27 +212,39 @@ def _same_game(a: dict, b: dict) -> bool:
     if a.get("event_date") != b.get("event_date") or a.get("kind") != "game" or b.get("kind") != "game":
         return False
     ta, tb = _team_full(a.get("summary", "")), _team_full(b.get("summary", ""))
-    if not ta or ta != tb:
+    if not ta or ta != tb or _is_jv(a) != _is_jv(b):
         return False
-    if a.get("start_time") and b.get("start_time") and a["start_time"] != b["start_time"]:
-        return False
+    oa, ob = _opponent_of(a), _opponent_of(b)
+    ta0, tb0 = _mins(a.get("start_time")), _mins(b.get("start_time"))
+    if ta0 is not None and tb0 is not None and ta0 != tb0:
+        # two sources can disagree on the time of one game (the school feed was changed, the team sheet was not). That is still one game when both
+        # clearly name the same opponent within a few hours; a game with no opponent in its title is not merged across different times (it could be another game)
+        if not (oa and ob and (oa <= ob or ob <= oa) and abs(ta0 - tb0) <= 180):
+            return False
     sa, sb = _side(a), _side(b)
     if sa and sb and sa != sb:
         return False
-    oa, ob = _opponent(a.get("summary", "")), _opponent(b.get("summary", ""))
-    return not oa or not ob or oa <= ob or ob <= oa
+    ta_, tb_ = _opponent(a.get("summary", "")), _opponent(b.get("summary", ""))      # at the same time a title with no opponent matches any opponent
+    return not ta_ or not tb_ or ta_ <= tb_ or tb_ <= ta_
 
 
 def _merge_games(rows: list[dict]) -> list[dict]:
     """One row per game across the feed, shared sheets and emails (their titles word the same game differently). The row that names the opponent
     wins (then the newer source); it borrows the location and any other detail the other copy has. Order is preserved."""
     kept: list[dict] = []
-    for r in rows:
+    # games are processed in a canonical order, so which rows merge never depends on the order the lookup returned them in; the output keeps the input order
+    order = sorted(range(len(rows)), key=lambda i: (str((rows[i].get("metadata") or {}).get("event_date") or ""), str((rows[i].get("metadata") or {}).get("start_time") or ""),
+                                                    str((rows[i].get("metadata") or {}).get("summary") or ""), str(rows[i].get("chunk_id") or ""), i))
+    first_idx: dict[int, int] = {}
+    for i in order:
+        r = rows[i]
         m = r.get("metadata") or {}
         hit = next((k for k in kept if _same_game(k["metadata"], m)), None) if m.get("kind") == "game" else None
         if hit is None:
             kept.append({**r, "metadata": dict(m)})
+            first_idx[id(kept[-1])] = i
             continue
+        first_idx[id(hit)] = min(first_idx[id(hit)], i)
         km = hit["metadata"]
         better = bool(_opponent(m.get("summary", ""))) and not _opponent(km.get("summary", ""))
         if better or (bool(_opponent(m.get("summary", ""))) == bool(_opponent(km.get("summary", ""))) and _stamp(r) > _stamp(hit)):
@@ -226,10 +259,21 @@ def _merge_games(rows: list[dict]) -> list[dict]:
                 base[f] = other[f]
         if not base.get("home_away") and other.get("home_away"):
             base["home_away"] = other["home_away"]
+        if base.get("start_time") and other.get("start_time") and base["start_time"] != other["start_time"]:
+            base["time_conflict"] = other["start_time"]                  # the losing copy's time: shown so the disagreement is not hidden
+    for k in kept:
+        km = k["metadata"]
+        if km.get("time_conflict"):
+            note = f"Another source lists this game at {_clock(km['time_conflict'])}; check with athletics if it matters."
+            if note not in (km.get("description") or ""):
+                km["description"] = ((km.get("description") or "").rstrip() + "\n" + note).strip()
+            if isinstance(k.get("content"), str) and "Another source lists" not in k["content"]:
+                k["content"] = k["content"].rstrip() + "\n" + note
     for k in kept:                                           # the text the model reads must carry the location the winner borrowed
         loc = (k["metadata"].get("location") or "").strip()
         if loc and isinstance(k.get("content"), str) and "Location:" not in k["content"]:
             k["content"] = k["content"].rstrip() + f"\nLocation: {loc}"
+    kept.sort(key=lambda k: first_idx[id(k)])
     return kept
 
 

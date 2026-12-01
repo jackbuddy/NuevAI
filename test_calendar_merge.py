@@ -69,8 +69,11 @@ check("JV and varsity of the same sport are never merged", len(E.merge_for_displ
 check("different MS teams with no opponent in the title are never merged", len(E.merge_for_display([
     game("cal-9", "MS (5th/6th - JVA) Boys' Basketball  - Game - Away", "2026-11-12", "16:00", "The Harker School"),
     game("cal-10", "MS (5th/6th - JVA) Girls' Soccer  - Game - Away", "2026-11-12", "16:00", "Woodside Priory")])) == 2)
-check("different start times are different games", len(E.merge_for_display([game("cal-11", "US Girls Basketball - Game KIPP - Away", "2027-02-01", "16:00"),
+check("a JV game and the varsity game against the same school (JV only in the title text) are different games", len(E.merge_for_display([game("cal-11", "US Girls Basketball - Game JV - KIPP - JV - Away", "2027-02-01", "16:00"),
                                                                              game("cal-12", "US Girls Basketball - Game KIPP - Away", "2027-02-01", "17:30")])) == 2)
+check("the same opponent listed at two times within 3 hours is one game (with the disagreement noted); further apart it is two", len(E.merge_for_display([game("cal-13", "US Girls Basketball - Game KIPP - Away", "2027-02-01", "16:00"),
+                                                                             game("cal-14", "US Girls Basketball - Game KIPP - Away", "2027-02-01", "17:30")])) == 1
+      and len(E.merge_for_display([game("cal-15", "US Girls Basketball - Game KIPP - Away", "2027-02-01", "10:00"), game("cal-16", "US Girls Basketball - Game KIPP - Away", "2027-02-01", "17:30")])) == 2)
 check("home and away on one day are different games", len(E.merge_for_display([game("cal-13", "US Girls Basketball - Game KIPP - Away", "2027-02-01", "16:00", side="away"),
                                                                                 game("cal-14", "US Girls Basketball - Game KIPP - Home", "2027-02-01", "16:00", side="home")])) == 2)
 # ---- chat retrieval keeps the text in step
@@ -84,5 +87,16 @@ sb = {"chunk_id": "share-aaaaaaaaaaaa-e5", "content": "Title: b\nTime: 5:30 PM",
 sb["metadata"]["modified_time"] = "2026-11-29T10:00:00Z"
 rg = E.merge_games([sa, sb])
 check("regression: chat keeps the location of a replaced sheet copy", len(rg) == 1 and rg[0]["metadata"]["location"] == "San Mateo High School" and "Location: San Mateo High School" in rg[0]["content"], str(rg))
+
+# ---- one game, two start times (the feed was changed, the sheet was not): still one game, with the disagreement stated
+c1 = game("cal-30", "US Boys Varsity Basketball - Game - Away", "2026-12-01", "18:00", "San Mateo High School")
+s1 = game("share-aaaaaaaaaaaa-e30", "US Boys Basketball Varsity - Game San Mateo - Away", "2026-12-01", "19:30", "", source="calendar_sheet")
+mt = E.merge_games([c1, s1])
+check("two start times for the same game (opponent matched through the away location) merge to one row", len(mt) == 1 and "Game San Mateo" in mt[0]["metadata"]["summary"], str(mt))
+check("the disagreement is stated, not hidden", mt and "Another source lists this game at 6 PM" in mt[0]["metadata"]["description"] and "Another source lists" in mt[0]["content"] if mt and "content" in mt[0] else True, str(mt))
+c2 = game("cal-31", "US Boys Varsity Basketball - Game - Away", "2026-12-01", "18:00", "Mountain View Academy")
+check("a different opponent at a different time stays a separate game", len(E.merge_games([c2, s1])) == 2)
+check("the same opponent more than 3 hours apart stays separate (a doubleheader, not a time change)", len(E.merge_games([game("cal-32", "US Boys Basketball Varsity - Game San Mateo - Away", "2026-12-01", "12:00"), s1])) == 2)
+check("a title with no opponent and no matching location is not merged across different times", len(E.merge_games([game("cal-33", "US Boys Varsity Basketball - Game - Home", "2026-12-01", "18:00", "Nueva US Gym"), game("share-aaaaaaaaaaaa-e33", "US Boys Basketball Varsity - Game Hillsdale - Home", "2026-12-01", "19:30", "", side="home", source="calendar_sheet")])) == 2)
 print(f"{fails} failure(s)")
 raise SystemExit(1 if fails else 0)
