@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useState } from 'react';
 import { CalendarX2, Sparkles, Star, Trophy, UtensilsCrossed } from 'lucide-react';
-import { CalEvent, appliesToCampus, cancelsClasses, iso, nowLA, parseISO, timeLabel } from '@/lib/calendar';
+import { CalEvent, appliesToCampus, cancelsClasses, iso, nowLA, parseISO, teamCanon, timeLabel } from '@/lib/calendar';
 import { CAMPUSES, Campus } from '@/lib/chat';
 import { track } from '@/lib/analytics';
 import { Followed, getFollows, onFollowsChange } from '@/lib/visit';
@@ -61,8 +61,8 @@ export function Happening({ campus, onCampus, onOpenCalendar, onAsk }: {
     const forCampus = forCampusOf(campus);
     const all = events ?? [];
     // followed teams: the next game (or match-day event) of each, soonest first, from the two-week window
-    const mine = follows.map((f) => {
-      const ofTeam = all.filter((e) => e.category === 'athletics' && e.kind !== 'practice' && e.end_date >= today && parseTeam(e.summary)?.key === f.key).sort(byTime);
+    const mine = follows.filter((f, i) => follows.findIndex((g) => teamCanon(g.key) === teamCanon(f.key)) === i).map((f) => {      // one card per team even if it was followed under two spellings
+      const ofTeam = all.filter((e) => e.category === 'athletics' && e.kind !== 'practice' && e.end_date >= today && teamCanon(parseTeam(e.summary)?.key ?? '') === teamCanon(f.key)).sort(byTime);
       const next = ofTeam.find((e) => e.kind === 'game') ?? ofTeam[0] ?? null;   // a real game beats a "first day of scrimmages" notice
       return { team: f, next };
     }).sort((a, b) => (a.next?.event_date ?? '9').localeCompare(b.next?.event_date ?? '9') || (a.next?.start_time ?? '').localeCompare(b.next?.start_time ?? ''));

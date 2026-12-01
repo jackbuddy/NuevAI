@@ -51,4 +51,17 @@ t('topic: lunch line is not the lunch menu', () => {
 });
 t('topic: real menu questions still are', () => { assert.equal(topicOf("What's for lunch today?"), 'lunch'); assert.equal(topicOf('cafeteria menu'), 'lunch'); });
 
+
+// ---- the Home "Your teams" card matches events to followed teams the same way (regression: a follow stored under one spelling found no games under the other)
+const mineOf = (follow, events) => events.filter((e) => teamCanon(parseTeam(e.summary)?.key ?? '') === teamCanon(follow.key));
+t('home strip: a team followed as "Varsity Basketball" finds games titled "Basketball Varsity"', () => {
+  const follow = parseTeam('US Boys Varsity Basketball - Game - Away');
+  const games = [ev({ summary: 'US Boys Basketball Varsity - Game San Mateo - Away' }), ev({ summary: 'US Boys Basketball JV - Game San Mateo - Away' }), ev({ summary: 'US Girls Basketball - Game X - Home' })];
+  assert.deepEqual(mineOf(follow, games).map((e) => e.summary), ['US Boys Basketball Varsity - Game San Mateo - Away']);
+});
+t('home strip: followed teams stored under two spellings collapse to one', () => {
+  const f = [parseTeam('US Boys Varsity Basketball - Game - Away'), parseTeam('US Boys Basketball Varsity - Game X - Away')];
+  assert.equal(f.filter((x, i) => f.findIndex((g) => teamCanon(g.key) === teamCanon(x.key)) === i).length, 1);
+});
+
 console.log(`${passed} calendar-teams tests passed`);
