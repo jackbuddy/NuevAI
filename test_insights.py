@@ -539,6 +539,29 @@ check("first-time: every step is a subset of the one before (no rate above 100%)
 check("first-time: timing medians from the first answer event", ftm["median_ms_first_answer"] == 2500 and ftm["n_first_answer"] == 1 and ftm["median_s_to_first_question"] is not None)
 check("first-time: empty range does not crash", I.build([], NOW, 7, "users", profiles=[])["first_time"]["n"] == 0)
 
+# ---- regulars: 3+ active days within the first 14 (a habit, not one return)
+D0 = NOW - timedelta(days=25)
+ra, rb, rc, rd, re_ = "ra" * 6, "rb" * 6, "rc" * 6, "rd" * 6, "re" * 6
+def _u(a, extra_days):
+    rows_ = [row(D0, a, "session_start", {"visit_number": 1}), row(D0 + timedelta(minutes=1), a, "chat_sent", {"via": "typed"}), chat(D0 + timedelta(minutes=2), a),
+             row(D0 + timedelta(minutes=3), a, "feedback", {"value": "up"})]
+    days_ = [D0.date()] + [(D0 + timedelta(days=d)).date() for d in extra_days]
+    return rows_, prof(a, D0, days_)
+reg_rows, reg_profiles = [], []
+for a, extra in ((ra, (2, 5)), (rb, (1, 20)), (rc, (3,)), (rd, (13, 1)), (re_, (14, 15))):    # ra regular; rb 3rd day after day 14; rc two days only; rd regular (day 13 counts); re_ none within 14 beyond day 0
+    r_, p_ = _u(a, extra)
+    reg_rows += r_
+    reg_profiles.append(p_)
+recent = "rf" * 6      # first seen yesterday: too new to have had 14 days
+reg_rows += [row(NOW - timedelta(days=1), recent, "session_start", {"visit_number": 1}), row(NOW - timedelta(days=1, minutes=-1), recent, "chat_sent", {"via": "typed"}), chat(NOW - timedelta(days=1, minutes=-2), recent)]
+reg_profiles.append(prof(recent, NOW - timedelta(days=1), [(NOW - timedelta(days=1)).date()]))
+rm = I.build(reg_rows, NOW, 30, "users", profiles=reg_profiles)["first_time"]
+rs = {x["step"]: x["n"] for x in rm["pipeline"]}
+check("regulars: a browser with 3+ active days inside its first 14 is a regular (day 13 counts, day 14 does not)", rs["Became a regular (3+ days in 14)"] == 2 and rs["Came back another day"] == 5, str(rs))
+check("regulars: the step is a subset of 'came back' and the last step of the pipeline", rm["pipeline"][-1]["step"].startswith("Became a regular") and rs["Became a regular (3+ days in 14)"] <= rs["Came back another day"])
+check("regulars: the mature rate counts only browsers old enough for all 14 days (the one from yesterday is excluded)", rm["regular_mature"] == {"n": 5, "count": 2, "rate": 0.4}, str(rm["regular_mature"]))
+check("regulars: an empty range reports zero mature browsers and no rate, without crashing", I.build([], NOW, 30, "users", profiles=[])["first_time"]["regular_mature"] == {"n": 0, "count": 0, "rate": None})
+
 # ================================================================== campaign sources
 sa, sb_, sc = "s1" * 6, "s2" * 6, "s3" * 6
 src_rows = [row(_t(0), sa, "session_start", {"src": "tv", "first_src": "tv"}), row(_t(0), sb_, "session_start", {"first_src": "poster"}),

@@ -59,7 +59,7 @@ flowchart TD
     E -->|"80%"| F["5. The answer held up (not degraded, not 'no info')"]
     F -->|"81%"| G["6. Engaged: rated it, asked again, or used Calendar / My teams"]
     G -->|"27% measured"| H["7. Returned on another day"]
-    H -->|"target 40%"| I["8. Became a regular: 3+ active days in 14"]
+    H -->|"0 of 42 measured; target 40%"| I["8. Became a regular: 3+ active days in 14"]
     G -. "parallel" .-> J["Installed to the home screen (install_accept)"]
     G -. "parallel" .-> K["Followed a team (follow_team)"]
 ```
@@ -75,7 +75,7 @@ The same funnel as bars, measured against target: [funnel.png](funnel.png) (sour
 | 5 | The answer held up | answer not degraded, not "I couldn't find that" | 37.6% (32) | We know the content actually helped |
 | 6 | Engaged | second question, thumbs, or another tab | 30.6% (26) | They have seen more than one feature |
 | 7 | Returned on another day | a second active date | 8.2% (7) | Real retention |
-| 8 | Became a regular | 3+ active dates in 14 days | not measured yet | The users that make up DAU |
+| 8 | Became a regular | 3+ active dates in the first 14 days | **0%** (0 of 42 visitors old enough to have had 14 days) | The users that make up DAU |
 
 Parallel milestones: installed to the home screen (the only way we can be "on their phone") and followed a team (the strongest personal hook for sports fans).
 
@@ -115,8 +115,8 @@ which makes it conservative (it ignores first-time visitors, who also count on t
 | Step | Target conversion from the previous step | Measured today | People needed at this step |
 |---|---|---|---|
 | Daily users | | about 5.6 average | **100** |
-| Regulars (3+ active days in 14) | active on 40% of school days | not measured | 250 |
-| Returned on another day | 40% become regulars | n/a | 625 |
+| Regulars (3+ active days in 14) | active on 40% of school days | none yet (0 of 42) | 250 |
+| Returned on another day | 40% become regulars | 0% (0 of 7 returners so far) | 625 |
 | Engaged (rated, asked again, or used another tab) | 45% return (measured: 27%) | 27% | 1,389 |
 | The answer held up | 80% engage | 81% | 1,736 |
 | Got an answer | 85% held up (measured: 80%) | 80% | 2,042 |
@@ -125,7 +125,8 @@ which makes it conservative (it ignores first-time visitors, who also count on t
 | **Opened the app** | 70% interact (measured: 58%) | 58% | **about 3,430** |
 
 **Answer: with these targets we need about 3,400 unique people to open the app to hold 100 daily users.** At today's measured return rates (8% return, same
-regular and frequency assumptions) it would be about **7,600**.
+regular and frequency assumptions) it would be about **7,600**; and since the measured regular rate is 0 so far, the real figure is unknown until a few
+users form a habit.
 
 ### Reality check: the school is not 3,400 people
 Whether that is reachable depends on how many people can realistically scan a poster. The same 250 regulars is a different share of a smaller audience:
@@ -143,7 +144,7 @@ we would need 167 regulars instead of 250. That is why the lunch question (daily
 ### What to change to hit the targets
 1. **Interacted 58% to 70%.** 42% of new visitors do nothing. The poster promises a question ("what's for lunch"); the home screen should make that exact question one tap (the chip row does, but the Happening lunch card asks "Which campus?" before showing any value).
 2. **Engaged to returned 27% to 45%.** Offer the home-screen icon after the first lunch answer (today: after 3 answers or the second visit), and make the lunch answer the first thing the icon opens to.
-3. **Measure regulars.** Add "3+ active days in 14" to Insights; today the funnel stops at "came back once".
+3. **Regulars are now measured** (Insights > First visit has a last step, "Became a regular (3+ days in 14)", plus the rate among visitors old enough to have had all 14 days). Today it is **0 of 42**: nobody has formed a habit yet, which is the number to move.
 4. **Measure the top of the funnel.** There is no event for "saw a poster". The `?src=print-*` tags show scans that load the page; count posters put up and where, and compare.
 
 *Data source:* `insights.first_time_section` (funnel), `analytics.summary` (adoption, retention, usage by hour), 2026-12-02.

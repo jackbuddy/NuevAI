@@ -398,7 +398,7 @@ def build(rows, now: datetime, days: int, selector: str = "users", profiles=None
         if e.aud != "system":
             by_anon[e.anon].append(e)
     new_users = {a for a in f_users if a in prof and (w_start is None or prof[a]["first"] >= w_start) and prof[a]["first"] <= w_end}
-    first_time = first_time_section(by_anon, new_users, prof)
+    first_time = first_time_section(by_anon, new_users, prof, today)
 
     cohorts, overall = cohort_retention(sel_prof, today)
     sess_per = [pr["sessions"] for a, pr in sel_prof.items() if a in f_users and pr["sessions"]]
@@ -590,15 +590,16 @@ def first_action_of(evs: list) -> str:
     return "Left without doing anything"
 
 
-def first_time_section(by_anon: dict, new_users: set, prof: dict) -> dict:
+def first_time_section(by_anon: dict, new_users: set, prof: dict, today: date | None = None) -> dict:
     """The first-visit pipeline for browsers whose first-ever event falls in the selected range.
 
-    new -> did something -> asked -> got an answer -> the answer held up -> rated it or asked again -> came back another day.
+    new -> did something -> asked -> got an answer -> the answer held up -> rated it or asked again -> came back another day -> became a regular
+    (3 or more active days within the first 14 days, so a returning visit that is part of a habit is told apart from a one-off).
     Each step is a subset of the one before. The welcome screen is reported separately (saw_welcome): it only shows when someone has no saved
     role or campus, so it is a side stat, not a step everyone passes through.
     """
     n = len(new_users)
-    seen_welcome, acted, asked, answered, well, engaged, back = set(), set(), set(), set(), set(), set(), set()
+    seen_welcome, acted, asked, answered, well, engaged, back, regular = set(), set(), set(), set(), set(), set(), set(), set()
     first_actions = Counter()
     t_question, t_answer_ms = [], []
     for a in new_users:
@@ -620,6 +621,9 @@ def first_time_section(by_anon: dict, new_users: set, prof: dict) -> dict:
             engaged.add(a)
         if a in prof and len(set(prof[a]["dates"])) >= 2:
             back.add(a)
+        ds = sorted(set(prof[a]["dates"])) if a in prof else []
+        if ds and sum(1 for d in ds if d <= ds[0] + timedelta(days=13)) >= 3:      # the first 14 days, counting the first day
+            regular.add(a)
         if sent and evs:
             t_question.append((sent[0].t - evs[0].t).total_seconds())
         fa = [e for e in evs if e.name == "first_answer_seen"]
@@ -631,8 +635,10 @@ def first_time_section(by_anon: dict, new_users: set, prof: dict) -> dict:
     acted |= asked
     engaged &= answered
     back &= answered
+    regular &= back
     steps = [("New visitors", n), ("Did something", len(acted)), ("Asked a question", len(asked)), ("Got an answer", len(answered)),
-             ("Answer held up", len(well)), ("Rated it or asked again", len(engaged)), ("Came back another day", len(back))]
+             ("Answer held up", len(well)), ("Rated it or asked again", len(engaged)), ("Came back another day", len(back)),
+             ("Became a regular (3+ days in 14)", len(regular))]
     pipeline = []
     for i, (label, c) in enumerate(steps):
         prev = steps[i - 1][1] if i else None
@@ -644,11 +650,15 @@ def first_time_section(by_anon: dict, new_users: set, prof: dict) -> dict:
             if worst is None or lost > worst[0]:
                 worst = (lost, steps[i - 1][0], steps[i][0])
     pie = [{"label": k, "n": first_actions[k]} for k in FIRST_ACTION_LABELS if first_actions[k]]
-    return {"n": n, "pipeline": pipeline, "pie": pie, "saw_welcome": len(seen_welcome), "saw_welcome_rate": ratio(len(seen_welcome), n),
+    # a browser needs its full 14 days to have had the chance: report the regular rate among those that have, so recent visitors do not drag it down
+    mature = [a for a in new_users if a in prof and prof[a]["dates"] and today is not None and min(prof[a]["dates"]) + timedelta(days=13) <= today]
+    mature_regular = [a for a in mature if a in regular]
+    regular_mature = {"n": len(mature), "count": len(mature_regular), "rate": ratio(len(mature_regular), len(mature))}
+    return {"n": n, "pipeline": pipeline, "pie": pie, "regular_mature": regular_mature, "saw_welcome": len(seen_welcome), "saw_welcome_rate": ratio(len(seen_welcome), n),
             "worst_drop": {"from": worst[1], "to": worst[2], "lost": round(worst[0], 3)} if worst else None,
             "median_s_to_first_question": pct(t_question, .5), "n_first_question": len(t_question),
             "median_ms_first_answer": pct(t_answer_ms, .5), "n_first_answer": len(t_answer_ms),
-            "note": "Welcome-screen and first-answer events have only been collected since they shipped, so older browsers show 0 there; the other steps use events collected from the start."}
+            "note": "Welcome-screen and first-answer events have only been collected since they shipped, so older browsers show 0 there; the other steps use events collected from the start. A regular is a browser active on 3 or more days within its first 14; regular_mature counts only browsers old enough to have had all 14 days."}
 
 
 # ---------------------------------------------------------------- cohorts / retention
