@@ -158,4 +158,25 @@ check("tombstones: an empty list keeps everything and the input list is not modi
 real = pindex.load_tombstones()
 check("tombstones: the committed list is non-empty, has only plausible chunk ids and no duplicates", len(real) > 100 and all(len(x) >= 8 and " " not in x for x in real) and len(real) == len([l for l in pindex.TOMBSTONES_FILE.read_text().splitlines() if l and not l.startswith("#")]))
 
+# ------------------------------------------------------------------ follow-up: time phrases and existential "there" are not back-references
+H_LUNCH = [{"role": "user", "content": "What's for lunch today?"}, {"role": "assistant", "content": "San Mateo (Upper School): the menu."}]
+for q in ("what athletic events are happening this week", "what clubs meet this week", "is there a game this weekend", "are there any games that week", "is there a home game tonight",
+          "what's happening this semester", "when is the next game this season", "is there school this friday"):
+    check(f"followup: a new question that says 'this/that <period>' or 'is there' is left alone ({q!r})", followup.resolve(q, H_LUNCH) == (q, None), followup.resolve(q, H_LUNCH))
+check("followup: a real pronoun is still resolved ('who teaches it?')", followup.resolve("who teaches it?", [{"role": "user", "content": "Tell me about Physics"}])[1] == "pronoun")
+check("followup: 'this class' is still a back-reference", followup.resolve("who teaches this class", [{"role": "user", "content": "Tell me about Physics"}])[1] == "pronoun")
+check("followup: 'what about this week?' is still a date follow-up", followup.resolve("what about this week?", [{"role": "user", "content": "when are the varsity basketball games"}])[1] == "date")
+check("followup.has_pronoun: unit cases", followup.has_pronoun("what room is that in") and followup.has_pronoun("when do they meet") and not followup.has_pronoun("what's on this week")
+      and not followup.has_pronoun("is there a game") and not followup.has_pronoun("there are games that weekend") and followup.has_pronoun("is that on this week"))
+
+for q in ("what clubs are there that involve coding", "which clubs meet that involve robotics", "who is the teacher that teaches physics", "is there a club that meets on friday",
+          "tell me about the one that meets at lunch"):
+    check(f"followup: a relative 'that' is not a reference to the previous question ({q!r})", followup.resolve(q, H_LUNCH) == (q, None), followup.resolve(q, H_LUNCH))
+H_SE = [{"role": "user", "content": "Who teaches Software Engineering?"}, {"role": "assistant", "content": "x"}]
+for q, want in (("what room is that in", "what room is Software Engineering in"), ("who teaches that", "who teaches Software Engineering"), ("when does that meet", "when does Software Engineering meet"),
+                ("is that offered in spring", "is Software Engineering offered in spring")):
+    check(f"followup: a demonstrative 'that' still resolves to the subject ({q!r})", followup.resolve(q, H_SE) == (want, "pronoun"), followup.resolve(q, H_SE))
+check("followup: when the previous question has no noun phrase to substitute, it is appended, never spliced into the middle of the sentence",
+      followup.resolve("what do they serve on friday", H_LUNCH) == ("what do they serve on friday (What's for lunch today)", "pronoun"), followup.resolve("what do they serve on friday", H_LUNCH))
+
 T.done()

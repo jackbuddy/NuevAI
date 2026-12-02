@@ -21,6 +21,29 @@ FRAME = re.compile(
     r"who(?:'s| is| are)|(?:is|are|does|do)(?: (?:there|the|a|an))?)\s+", re.I)
 TRAIL_VERB = re.compile(r"\s+(?:meet|meets|start|starts|end|ends|play|plays|run|runs|happen|happens|open|opens|close|closes|take place|offered|located|in|at|on|taught|about|like|for)\s*$", re.I)
 PRONOUN = re.compile(r"\b(it|its|that|this|them|they|those|these|he|she|him|her|his|there)\b", re.I)
+# "this week", "that weekend", "is there a game": these words are not references to the previous question (they used to be rewritten into it:
+# "what athletic events are happening this week" after a lunch question became "...happening What's for lunch today week")
+_PERIOD = r"(?:week|weekend|month|year|semester|season|term|quarter|morning|afternoon|evening|night|monday|tuesday|wednesday|thursday|friday|saturday|sunday|fall|spring|summer|winter|break)"
+NOT_A_REFERENCE = re.compile(rf"\b(?:this|that|these|those)\s+(?:coming\s+|upcoming\s+)?{_PERIOD}\b|\b(?:is|are|was|were|isn't|aren't)\s+there\b|\bthere(?:'s|\s+(?:is|are|was|were))\b", re.I)
+
+
+# "that" after one of these points back ("what room is that in", "who teaches that", "about that"); after a noun it starts a relative clause
+# ("clubs that involve coding", "the teacher that teaches physics") and refers to nothing
+_THAT_REFERENCE_AFTER = {"does", "do", "did", "is", "are", "was", "were", "about", "for", "of", "on", "in", "at", "with", "from", "to", "by", "and", "or", "if", "when", "where",
+                         "how", "what", "which", "who", "mean", "means", "like", "than", "after", "before", "during", "tell", "show", "explain", "say", "said", "so", "but", "then",
+                         "also", "all", "is", "isn't", "does", "doesn't", "teach", "teaches", "join", "take", "taking", "attend", "go", "find"}
+
+
+def _relative_that(text: str) -> str:
+    def swap(m):
+        before = re.findall(r"[a-z']+", text[:m.start()].lower())
+        return " " if before and before[-1] not in _THAT_REFERENCE_AFTER and len(before) >= 2 else m.group(0)
+    return re.sub(r"\bthat\b", swap, text, flags=re.I)
+
+
+def has_pronoun(text: str) -> bool:
+    """A real back-reference ("who teaches it?", "what room is that in?"), not a time phrase, an existential 'there' or a relative 'that'."""
+    return bool(PRONOUN.search(_relative_that(NOT_A_REFERENCE.sub(" ", text))))
 LEAD_FOLLOW = re.compile(r"^\s*(?:and|also|then|so|or|but|what about|how about|what if|what of)\b[\s,]*", re.I)
 SELF_CONTAINED = re.compile(rf"^\s*{WH}\b", re.I)
 VARIANT_GROUPS = [("jv", "varsity"), ("junior varsity", "varsity"), ("boys", "girls"), ("home", "away"), ("fall", "spring"),
@@ -136,7 +159,7 @@ def resolve(query: str, history: list[dict] | None) -> tuple[str, str | None]:
     if not users:
         return query, None
     prev = users[-1]
-    if len(users) >= 2 and (len(_words(prev)) <= 6 and (not SELF_CONTAINED.match(prev) or PRONOUN.search(prev)) or OTHER_ONE.match(prev)
+    if len(users) >= 2 and (len(_words(prev)) <= 6 and (not SELF_CONTAINED.match(prev) or has_pronoun(prev)) or OTHER_ONE.match(prev)
                             or (CORRECTION.match(prev) and len(_words(prev)) <= 9)):
         prev = resolve(prev, [{"role": "user", "content": u} for u in users[:-1]])[0]     # chain of follow-ups
     q = query.strip()
@@ -161,12 +184,14 @@ def resolve(query: str, history: list[dict] | None) -> tuple[str, str | None]:
     body = q[lead.end():] if lead else q
     body_s = body.strip()
     subj = subject_of(prev)
-    stand_alone = SELF_CONTAINED.match(body_s) and not PRONOUN.search(body_s) and not ATTR_ONLY.match(body_s)
+    stand_alone = SELF_CONTAINED.match(body_s) and not has_pronoun(body_s) and not ATTR_ONLY.match(body_s)
     if stand_alone:
         return query, None
 
     # pronoun reference: "who teaches it?" / "what room is that in?" / "when do they meet?"
-    if PRONOUN.search(body_s):
+    if has_pronoun(body_s):
+        if subj == prev.strip().rstrip("?.! "):          # no noun phrase to put in: the previous question as a whole. Appending keeps the sentence readable
+            return f"{body_s.rstrip('?. !')} ({subj})", "pronoun"
         repl = subj
         out = re.sub(r"\b(?:it|that|this|them|they|those|these|there)\b", repl, body_s, count=1, flags=re.I)
         out = re.sub(r"\b(?:its|his|her)\b", repl + "'s", out, count=1, flags=re.I) if out == body_s else out

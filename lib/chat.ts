@@ -26,6 +26,8 @@ export interface Suggestion { label: string; query?: string; action?: 'calendar'
 export interface StreamHandlers {
   onMeta?: (m: { sources: Source[]; cached: boolean }) => void;
   onDelta: (text: string) => void;
+  /** The server corrected the answer after it had streamed (an invented phone number or email was removed): show this text instead. */
+  onReplace?: (text: string) => void;
   onDone?: (d: { cached: boolean; degraded?: boolean; timings: Record<string, number>; suggestions?: Suggestion[] }) => void;
 }
 
@@ -92,6 +94,7 @@ export async function streamChat(query: string, history: { role: string; content
       const payload = JSON.parse(data);
       if (ev === 'meta') h.onMeta?.(payload);
       else if (ev === 'delta') h.onDelta(payload.t);
+      else if (ev === 'replace') h.onReplace?.(payload.text);
       else if (ev === 'done') { gotDone = true; h.onDone?.(payload); }
       else if (ev === 'error') throw new Error(payload.message || 'The assistant ran into a problem.');
     }

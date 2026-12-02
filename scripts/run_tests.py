@@ -19,6 +19,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 UNIT = [
     "test_units_core.py",          # cache, qnorm, sanitize, analytics ingestion/trim, freshness, grade helpers
+    "test_grounding.py",           # phone numbers, emails and [placeholders] in an answer must come from the retrieved context
     "test_format_lint.py",         # the answer-style linter, rule by rule and at its boundaries
     "test_event_properties.py",    # random-schedule invariants of the event merge (fixed seed)
     "test_calendar_merge.py",      # one row per event: feed / sheet / email copies, wording variants

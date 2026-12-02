@@ -202,6 +202,7 @@ export function ChatView({ pendingAsk, onAskConsumed, onOpenCalendar, onOpenReso
           await streamChat(q, history, {
             onMeta: (m) => { srcs = m.sources; patch((x) => ({ ...x, sources: m.sources, cached: m.cached })); },
             onDelta: (t) => { if (!first) { first = performance.now() - t0; setWaking(false); } acc += t; patch((x) => ({ ...x, content: x.content + t })); },
+            onReplace: (t) => { acc = t; patch((x) => ({ ...x, content: t })); },
             onDone: (d) => { done = d; setAnnounce('Answer ready'); logAnswer({ id: aId, role: 'assistant', content: acc, query: q, degraded: !!d.degraded, cached: d.cached, sources: srcs, ms: Math.round(first) }); patch((x) => ({ ...x, streaming: false, cached: d.cached, degraded: !!d.degraded, suggestions: d.suggestions ?? [], ms: Math.round(first), totalMs: Math.round(performance.now() - t0) })); },
           }, ac.signal, null, campusRef.current);
           break;

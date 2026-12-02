@@ -241,6 +241,83 @@ def find_contacts(text: str) -> list[str]:
     return out
 
 
+# ---------------------------------------------------------------- contacts in an ANSWER must come from the retrieved context
+# The prompt forbids invented phone numbers, but a fallback model still wrote "(415) 555-1234" and "[email]" into real answers. This is the server-side check.
+_PLACEHOLDER = re.compile(r"\[\s*(?:e-?mail(?: address)?|phone(?: number)?|number|name|url|link|address|contact)\s*\]|<\s*(?:e-?mail|phone|name|url|link)\s*>", re.I)
+_LOCAL7 = re.compile(r"(?<!\d)(\d{3})[-. \u2011](\d{4})(?!\d)")
+_MD_CONTACT_LINK = re.compile(r"\[[^\]]*\]\((mailto|tel):([^)\s]*)\)", re.I)
+_ANY_PHONE = re.compile(_PHONE.pattern + "|" + _LOCAL7.pattern)       # a full number is tried first at each position, so its tail is never read as a second number
+PHONE_FALLBACK = "the number on the school's website"
+EMAIL_FALLBACK = "the address on the school's website"
+
+
+def _digits10(raw: str) -> str:
+    d = re.sub(r"\D", "", raw)
+    return d[1:] if len(d) == 11 and d[0] == "1" else d
+
+
+def _context_phone_keys(context: str) -> set[str]:
+    """Last seven digits of every phone number the context contains, however it is formatted ('(650) 235-7100', '650.235.7100', or just '235-7100')."""
+    keys = {_digits10(m.group(0))[-7:] for m in _PHONE.finditer(context)}
+    keys |= {m.group(1) + m.group(2) for m in _LOCAL7.finditer(context)}
+    return keys
+
+
+def ground_contacts(answer: str, context: str) -> tuple[str, int]:
+    """-> (answer with every phone number, email address and placeholder that is NOT in `context` replaced by a neutral phrase, how many were replaced).
+    The school's two published main lines are always allowed. Everything else must appear in the context the model was given, character for
+    digit, or it was made up. Digits inside times, dates and years are not phone numbers and are never touched."""
+    context = context or ""
+    ctx_phones = _context_phone_keys(context)
+    ctx_emails = {m.group(0).lower() for m in _EMAIL.finditer(context)}
+    n = 0
+
+    def phone_ok(raw: str) -> bool:
+        d = _digits10(raw)
+        return d in SCHOOL_PHONES or d[-7:] in ctx_phones
+
+    def md_link(m):
+        nonlocal n
+        kind, target = m.group(1).lower(), m.group(2)
+        ok = (target.lower() in ctx_emails) if kind == "mailto" else phone_ok(target)
+        if ok:
+            return m.group(0)
+        n += 1
+        return EMAIL_FALLBACK if kind == "mailto" else PHONE_FALLBACK
+
+    def email(m):
+        nonlocal n
+        if m.group(0).lower() in ctx_emails:
+            return m.group(0)
+        n += 1
+        return EMAIL_FALLBACK
+
+    def phone(m):
+        nonlocal n
+        if phone_ok(m.group(0)):
+            return m.group(0)
+        n += 1
+        return PHONE_FALLBACK
+
+    def local7(m):
+        nonlocal n
+        if m.group(1) + m.group(2) in ctx_phones:
+            return m.group(0)
+        n += 1
+        return PHONE_FALLBACK
+
+    def placeholder(m):
+        nonlocal n
+        n += 1
+        return PHONE_FALLBACK if re.search(r"phone|number", m.group(0), re.I) else EMAIL_FALLBACK if re.search(r"mail|address|url|link", m.group(0), re.I) else "the office"
+
+    text = _MD_CONTACT_LINK.sub(md_link, answer or "")
+    text = _EMAIL.sub(email, text)
+    text = _ANY_PHONE.sub(lambda m: local7(m) if m.group(1) is not None else phone(m), text)    # one pass: a bare "555-1234" is checked too, but never inside a full number
+    text = _PLACEHOLDER.sub(placeholder, text)
+    return text, n
+
+
 def redact_contacts(text: str) -> tuple[str, int]:
     """Replace private email addresses and phone numbers with placeholders -> (text, how many were replaced)."""
     n = 0

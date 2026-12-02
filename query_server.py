@@ -680,6 +680,14 @@ def _create(msgs, model: str, stream: bool, _round: int = 0, trace: Trace | None
     raise HTTPException(503, "The assistant is temporarily unavailable - please try again in a moment.") from last
 
 
+def _answer_context(msgs: list[dict]) -> str:
+    """The text a phone number or email in the answer may legitimately come from: the retrieved context (after "CONTEXT:" in the system message,
+    never the persona, which contains an example number) plus what the user typed themselves."""
+    system = msgs[0]["content"] if msgs else ""
+    ctx = system.rsplit("\n\nCONTEXT:\n", 1)[-1] if "\n\nCONTEXT:\n" in system else ""
+    return ctx + "\n" + "\n".join(m["content"] for m in msgs if m.get("role") == "user")
+
+
 def _llm_kwargs(model: str, boost: bool = False) -> dict:
     kw = dict(model=model, temperature=0.2, max_tokens=1100 if boost else 600)      # boost: a retry after an empty completion (reasoning ate the budget)
     if model.startswith("openai/gpt-oss"):
@@ -953,6 +961,9 @@ def _answer_inner(req: QueryRequest, request: Request | None, trace: Trace) -> d
         print("OUTPUT LEAK BLOCKED", flush=True)
         answer = guard.LEAK_REPLY
     answer = guard.scrub_credentials(with_lunch_note(answer, result))
+    answer, ungrounded = guard.ground_contacts(answer, _answer_context(msgs))      # no invented phone numbers, emails or [placeholders]
+    if ungrounded:
+        print(f"UNGROUNDED CONTACT REMOVED ({ungrounded})", flush=True)
     timings = {**result["timings"], "llm_ms": round((time.time() - t_llm) * 1000), "total_ms": round((time.time() - t0) * 1000)}
     limited = refusal.is_limited(answer)
     payload = {"answer": answer, "model_used": model, "sources": sources, "suggestions": suggestions_for(result, req.query, req.grade, req.history, limited=limited)}
@@ -961,7 +972,7 @@ def _answer_inner(req: QueryRequest, request: Request | None, trace: Trace) -> d
         _cache_put(req, key, payload, intent)
     trace.route = "llm"
     _track(req, request, _fit_props({"query": req.query[:300], "cached": False, "sources": len(sources), "no_context": not sources,
-                                     **_answer_props(answer, result, sources), "ttft_ms": timings["total_ms"], "alen": len(answer), **timings}), trace)
+                                     **_answer_props(answer, result, sources), "ttft_ms": timings["total_ms"], "alen": len(answer), **({"ungrounded": ungrounded} if ungrounded else {}), **timings}), trace)
     return {**payload, "cached": False, "timings": timings, "route": trace.route, "limited": limited}
 
 
@@ -1173,6 +1184,11 @@ def _stream_inner(req: QueryRequest, request: Request, trace: Trace):
             tail = "\n\n" + lunch_lookup.NOTE
             yield _sse("delta", {"t": tail})              # the cafe note is always the last line, even if the model left it out
             answer += tail
+        answer, ungrounded = guard.ground_contacts(answer, _answer_context(msgs))
+        if ungrounded:                                   # the text was already sent word by word: tell the client to swap in the corrected answer
+            print(f"UNGROUNDED CONTACT REMOVED (stream, {ungrounded})", flush=True)
+            yield _sse("replace", {"text": answer})
+            parts = [answer]
         timings = {**result["timings"], "ttft_ms": ttft, "llm_ms": round((time.time() - t_llm) * 1000),
                    "total_ms": round((time.time() - t0) * 1000)}
         limited = refusal.is_limited(answer)
@@ -1183,7 +1199,7 @@ def _stream_inner(req: QueryRequest, request: Request, trace: Trace):
             _cache_put(req, key, {"answer": answer, "model_used": model, "sources": sources, "suggestions": suggestions}, result["intent"])
         trace.usage_from(None, msgs, answer)          # no-op when the provider already reported real usage; otherwise a labelled estimate
         _track(req, request, _fit_props({"query": req.query[:300], "cached": False, "sources": len(sources), "no_context": not sources,
-                                         **_answer_props(answer, result, sources), "alen": len(answer), **({"broke": True} if broke else {}), **timings}), trace)
+                                         **_answer_props(answer, result, sources), "alen": len(answer), **({"broke": True} if broke else {}), **({"ungrounded": ungrounded} if ungrounded else {}), **timings}), trace)
     except Exception as e:
         if req.anon_id:
             analytics.record("chat_error", req.anon_id, req.session_id, {"error": str(e)[:200], "query": req.query[:200]}, ua=_client_ua(request),
