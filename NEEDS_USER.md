@@ -1,3 +1,5 @@
+> Note: HANDOFF.txt, QUEUE_LOG.md, QUEUE_SUMMARY.md and prompts/ were removed as obsolete; references to them below point to git history (commit 169be14 and earlier).
+
 2026-10-25 (prompt 02): Groq free tier caps each chat model at 200,000 tokens/day (organization-wide) and 8,000 tokens/minute. A full 274-question golden run costs about 1M tokens (roughly 3.5k per answer), so it cannot finish in a day, and eval runs drain the same quota the live site uses. Options: run `python eval_golden.py --category X` in small batches (or `--only-failed <golden json>`), use a separate Groq organization key only for local eval runs, or move to the Groq Dev tier before the wider rollout (HANDOFF section 7.1).
 2026-10-25 (prompt 04, usage review) - content gaps found in real questions; each needs a document or a decision from you:
 - League/conference names for US teams (asked: "what league is girls softball / girls basketball in"). Not in any indexed source. Provide the athletics league page or add a line per sport (e.g. "Girls Basketball: <league>") to the athletics sheet, then re-run the pipeline.

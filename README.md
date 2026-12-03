@@ -22,7 +22,6 @@ eval_retrieval.py          retrieval regression checks (python eval_retrieval.py
 | Answer-quality methodology and fix log | [QUALITY_AUDIT.md](QUALITY_AUDIT.md), [QUALITY_REPORT.md](QUALITY_REPORT.md) |
 | Data audits | [CALENDAR_AUDIT.md](CALENDAR_AUDIT.md), [SPORTS_AUDIT.md](SPORTS_AUDIT.md) |
 | Owner to-do list (needs a person) | [NEEDS_USER.md](NEEDS_USER.md) |
-| Historical snapshots, not maintained | [QUEUE_SUMMARY.md](QUEUE_SUMMARY.md), [QUEUE_LOG.md](QUEUE_LOG.md), [HANDOFF.txt](HANDOFF.txt) |
 | Privacy / terms shown to users | [PRIVACY.md](PRIVACY.md), [TERMS.md](TERMS.md) |
 
 ## Run it locally
@@ -146,12 +145,6 @@ Actions minutes only, no domain, no paid service. Secrets (repo secrets, never p
   `python scripts/email_ingest.py --eml saved.eml` (offline preview of a saved message; add `--show-subjects` to print the chunk text).
   Scheduled workflows run only from the default branch, and GitHub pauses them after 60 days without repository activity.
 
-**End-to-end test (once, after merging to main):** (1) from an allowed address forward any real school email to the inbox (Gmail "Forward", inline, not as an
-attachment is best; avoid student lists); (2) Actions > Email ingest > Run workflow (or wait up to 30 min), the log should end with `summary: indexed=1`;
-(3) `python scripts/email_list.py` shows the subject with status `indexed` (a `needs_review` / `rejected_*` status explains itself in the reason column);
-(4) ask the site a question about the email's facts (answers can lag up to 6 h through the answer cache for repeated questions, so use a new wording) and expect
-"per the school email of <date>"; (5) `python scripts/email_remove.py "<subject>"` to preview the removal.
-
 ### Auto-ingestion from nuevai.updates@gmail.com (emails + shared Google Sheets/Docs)
 Anything sent to the account's inbox (the email section above) or **shared with the account in Google Drive** (a Sheet or Doc, or a folder of them) flows into the
 knowledge base on the existing 30-minute workflow `email-ingest.yml`: step 1 reads new mail, step 2 (`python scripts/email_ingest.py --only google`) reads Drive.
@@ -198,15 +191,6 @@ If the token is ever revoked or expires, the run turns red with "Google refused 
 only and marks it `removed` until it changes), `python scripts/email_ingest.py --only google --file-id <Drive id>` (re-ingest one file now), `--force`, `--dry-run`, `--limit N`, `--only email|google`;
 `python scripts/email_ingest.py --sheet-json saved.json --show-subjects` analyses a saved spreadsheets.get response offline. `python scripts/audit_data.py` has `share.*` groups. Tests: `python test_share_ingest.py` (offline, fake Google/Supabase).
 
-**Exact end-to-end test (after the secrets exist and this is merged to main):**
-1. Share a game-schedule Google Sheet (viewer is enough) with nuevai.updates@gmail.com. Use a title like "Varsity Boys Soccer 2026-27" with a header row `DATE | OPPONENT | H/A | TIME | LOCATION` and a few future games; no student names.
-2. From an allowed address, email (or forward) a practice announcement, e.g. subject "Ultimate Frisbee practice" and body "Practice: Tuesdays and Thursdays 4:00-5:30 PM at Field 2" plus a line `Sat 11/21 vs Menlo 10:00 AM (Home)`.
-3. Actions > Email ingest > Run workflow (or wait <= 30 min). Both steps should end with `summary: indexed=1` style lines; `python scripts/share_list.py` shows the sheet `indexed` with chunks and events; `python scripts/email_list.py` shows the email.
-4. Ask the site (new wording each time because of the answer cache): "when is the next varsity soccer game", "when does Ultimate Frisbee practice". Expect the dates/times/places from your files and "per the ... schedule sheet updated <date>" / "per the school email of <date>".
-5. Update test: change a time and delete a game row in the sheet, rerun the workflow: `share_list.py` shows it `indexed` again ("N changed, M removed chunk(s)"); the bot gives the new time and no longer lists the deleted game; `share_list.py --chunks` still shows one entry for the file. Send a corrected version of the email (same subject, same sender): the old one is `superseded`.
-6. Broken-input test: share a sheet named "Test roster" (or one with Student/Grade columns) and email gibberish: the run stays green, `share_list.py --status needs_review` explains the sheet, `email_list.py --status error` shows the bad mail (after 3 runs it is marked read).
-7. Cleanup: `python scripts/share_remove.py "Varsity Boys Soccer"` (preview), then `--yes`.
-
 ### Cafe lunch menu (`pipeline/lunch.py`, `lunch_lookup.py`, `GET /lunch`)
 The cafe (Epicurean Group, <https://nuevaschoolcafe.com/#our-menu>) posts one PDF per campus per month: San Mateo ("San Mateo US and Faculty Menu", the
 Upper School campus) and Hillsborough ("Lower and Middle School"; the separate PreK-K menu is not read). The daily `refresh-knowledge-base.yml` run has a
@@ -235,11 +219,6 @@ allergy questions to the cafe; every lunch answer ends with "The menu can change
 - **Checks:** `python test_lunch.py` and `python test_lunch_site.py` (offline; the second replays the widget's real response), the `lunch` cases in `eval_retrieval.py` / `eval_golden.json` (they name October 2026 facts: when that month is pruned the retrieval cases
   skip themselves; refresh the golden facts from the new PDFs), and the `lunch.*` groups of `scripts/audit_data.py` (every weekday of a posted month present, no duplicate dates, valid campus,
   freshness metadata, index equals the parsed PDF; "lunch served on a no-classes day" is listed as information only).
-
-Baseline: `eval_baseline.json` records which number is measured (239/274 = 87.2%, prompt 01) and which was only an estimate
-(~98%, prompt 02, not used). After a full nightly run with few errors, record the real score with
-`python scripts/check_baseline.py --report <report.json> --write-baseline` and commit the file. A red nightly run means a
-regression or an exhausted Groq quota (the message says which); open the `golden-report` artifact for the failing questions.
 
 ### Quality eval (`eval_quality.py`, `eval/quality_set.json`, QUALITY_AUDIT.md)
 A deterministic accuracy harness built for the launch bar: >= 95% correct on verifiable questions, 0 hallucinated facts, < 3% unnecessary refusals.
@@ -270,7 +249,7 @@ Output: a table by category / persona / phrasing / behavior, taxonomy counts, ov
 - `refusal.py`: the one refusal/redirect detector, imported by the server (analytics, cache policy) and `eval_quality.py`. The prompt's canonical "not in my data" opening is **"I don't have that"** (`refusal.canonical_refusal`).
 - Retrieval: keyword search (FTS) runs three ways (broad OR, rare words, rarest AND next word) with a retry; names/acronyms get protected slots; per-title caps and fuzzy copy dedupe; division (US/MS/LS) detection labels documents and ranks the asker's division first; context shows a query-centred window (<=1,300 chars of body) instead of the first 1,100 characters.
 - Server: refusals/hedged answers are never cached; non-primary-model answers only 5 min in memory (never L2); empty completions are retried (bigger budget, then next model, then the degraded answer); credentials are scrubbed from context and answers (`guard.scrub_credentials`).
-- `chat_answered` now carries `fallback` (shared detector), `refusal`, `canonical`, `redirect`, `hedged`, `rroute` (docs|calendar|entity|lunch), `div`, `chunks` [{id,t}] and `answer_head` (<=600 chars, emails/phones redacted); the SSE `done` event carries `route`, `model`, `limited`. Limited (refused/hedged) answers send no suggestions so the client keeps its own Browse Resources / What can I ask? chips; degraded answers send Try again / What can I ask? / calendar chips. Frontend TODO (not done here): record `via:'suggestion'` for chip clicks and read `done.limited`/`done.route`.
+- `chat_answered` now carries `fallback` (shared detector), `refusal`, `canonical`, `redirect`, `hedged`, `rroute` (docs|calendar|entity|lunch), `div`, `chunks` [{id,t}] and `answer_head` (<=600 chars, emails/phones redacted); the SSE `done` event carries `route`, `model`, `limited`. Limited (refused/hedged) answers send no suggestions so the client keeps its own Browse Resources / What can I ask? chips; degraded answers send Try again / What can I ask? / calendar chips.
 - Tests: `python test_quality_fixes.py` (offline, fake LLM, no quota). Retrieval gate: `python eval_quality.py --mode retrieval` (run 2-3 times; the ANN search moves 1-4 borderline items).
 
 More: [pipeline/README.md](pipeline/README.md) (ingestion, metrics, environment variables).

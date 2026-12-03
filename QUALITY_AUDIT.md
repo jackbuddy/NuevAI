@@ -1,3 +1,5 @@
+> Note: HANDOFF.txt, QUEUE_LOG.md, QUEUE_SUMMARY.md and prompts/ were removed as obsolete; references to them below point to git history (commit 169be14 and earlier).
+
 # NuevAI quality audit (Phase 1 + diagnosis)
 
 Date of audit: 2026-11-11 (branch `quality/audit`, built on `main` @ 3ecd410). Everything below was measured against the live index
