@@ -26,7 +26,7 @@ import threading
 import time
 from collections import defaultdict
 
-POINTS = {"injection": 1, "harmful": 1, "threat": 2}
+POINTS = {"injection": 1, "harmful": 1, "threat": 2, "manual": 1}      # "manual" is the owner adding a strike from Insights (guard.attack_category never produces it)
 LADDER = [(1, "warn", 0), (2, "timeout", 3600), (3, "timeout", 86400), (4, "ban", None)]    # (points reached, action, seconds)
 DECAY_S = 30 * 86400
 SAME_STRIKE_S = 60
@@ -81,7 +81,7 @@ class Wall:
 
     # ------------------------------------------------------------------ internals
     def _rec(self, anon: str) -> dict:
-        return self._b.setdefault(anon, {"pts": [], "forgiven": 0.0, "until": 0.0, "ban": False, "ip": "", "last": None})
+        return self._b.setdefault(anon, {"pts": [], "forgiven": 0.0, "until": 0.0, "ban": False, "ip": "", "last": None, "msg": "", "notice": ""})
 
     def _total(self, r: dict, now: float) -> int:
         lo = max(now - DECAY_S, r["forgiven"])
@@ -116,9 +116,11 @@ class Wall:
         with self._lock:
             r = self._b.get(anon)
             if r and r["ban"]:
-                return {"state": "ban", "until": None, "strikes": self._total(r, now), "message": BAN_TEXT}
+                return {"state": "ban", "until": None, "strikes": self._total(r, now), "message": r["msg"] or BAN_TEXT}
             if r and r["until"] > now:
-                return {"state": "timeout", "until": r["until"], "strikes": self._total(r, now), "message": pause_text(r["until"] - now)}
+                left = r["until"] - now
+                return {"state": "timeout", "until": r["until"], "strikes": self._total(r, now),
+                        "message": f"{r['msg']} It lifts in {human(left)}." if r["msg"] else pause_text(left)}
             u = self._ip_pause_until(iph, now)
             if u > now:
                 return {"state": "timeout", "until": u, "strikes": self._total(r, now) if r else 0, "message": IP_TEXT, "ip": True}
@@ -156,27 +158,52 @@ class Wall:
             r["last"] = {"q": _norm(query), "t": now, "out": out}
             return {**out, "event": {"target": anon, "ip": iph, "cat": cat, "pts": pts, "action": action, "until": until, "q": (query or "")[:300], "t": now}}
 
-    def manual(self, anon: str, action: str, seconds: float = 0, iph: str = "", now: float | None = None) -> dict:
-        """Owner action: ban | timeout | forgive. -> the event to persist."""
+    def manual_strike(self, anon: str, iph: str = "", message: str = "", now: float | None = None) -> dict:
+        """Owner adds one strike (the ladder decides warn, pause or ban, exactly as for an attack). A custom message replaces the standard wording: for a warning it
+        is shown once on the browser's next message, for a pause or ban it is what they see while it lasts. -> the event to persist."""
         now = self._clock() if now is None else now
+        message = (message or "").strip()[:300]
+        out = self.strike(anon, iph, "manual", f"manual strike {now}", now=now)
+        with self._lock:
+            r = self._rec(anon)
+            if out["action"] == "warn":
+                r["notice"] = message or out["message"]
+            else:
+                r["msg"] = message
+        return {**out["event"], "msg": message}
+
+    def pop_notice(self, anon: str) -> str:
+        """The owner's warning, once: returned and cleared on the browser's next message ('' when there is none)."""
+        with self._lock:
+            r = self._b.get(anon)
+            if not r or not r["notice"]:
+                return ""
+            n, r["notice"] = r["notice"], ""
+            return n
+
+    def manual(self, anon: str, action: str, seconds: float = 0, iph: str = "", message: str = "", now: float | None = None) -> dict:
+        """Owner action: ban | timeout | forgive. `message` (<= 300 characters) replaces the standard wording while it lasts. -> the event to persist."""
+        now = self._clock() if now is None else now
+        message = (message or "").strip()[:300]
         with self._lock:
             r = self._rec(anon)
             r["ip"] = iph or r["ip"]
             if action == "forgive":
-                r["forgiven"], r["until"], r["ban"], r["last"] = now, 0.0, False, None
+                r["forgiven"], r["until"], r["ban"], r["last"], r["msg"], r["notice"] = now, 0.0, False, None, "", ""
                 for lst in self._sanctions.values():
                     lst[:] = [(t, a) for t, a in lst if a != anon]
             elif action == "ban":
-                r["ban"] = True
+                r["ban"], r["msg"] = True, message
                 if r["ip"]:
                     self._sanctions[r["ip"]].append((now, anon))
             elif action == "timeout":
+                r["msg"] = message
                 r["until"] = max(r["until"], now + (seconds or 86400))
                 if r["ip"]:
                     self._sanctions[r["ip"]].append((now, anon))
             else:
                 raise ValueError(action)
-            return {"target": anon, "ip": r["ip"], "action": action, "seconds": seconds, "t": now}
+            return {"target": anon, "ip": r["ip"], "action": action, "seconds": seconds, "msg": message, "t": now}
 
     def snapshot(self, now: float | None = None) -> dict:
         """{short_id: {strikes, state, until, last_cat, last_at}} for every browser with any record (for the watch list)."""
@@ -186,10 +213,11 @@ class Wall:
             for a, r in self._b.items():
                 tot = self._total(r, now)
                 state = "ban" if r["ban"] else "timeout" if r["until"] > now else "ok"
-                if not tot and state == "ok":
+                if not tot and state == "ok" and not r["notice"]:
                     continue
                 last = r["pts"][-1] if r["pts"] else None
-                out[short_id(a)] = {"strikes": tot, "state": state, "until": r["until"] if state == "timeout" else None, "last_cat": last[2] if last else None, "last_at": last[0] if last else None}
+                out[short_id(a)] = {"strikes": tot, "state": state, "until": r["until"] if state == "timeout" else None, "last_cat": last[2] if last else None, "last_at": last[0] if last else None,
+                            "custom": bool(r["msg"] or r["notice"]), "notice_pending": bool(r["notice"])}
             return out
 
     def standing(self, anon: str, now: float | None = None) -> bool:
@@ -218,6 +246,11 @@ class Wall:
                     rec["ip"] = p.get("ip") or rec["ip"]
                     rec["pts"].append((t, int(p.get("pts") or 0), p.get("cat") or ""))
                     act = p.get("action")
+                    if p.get("cat") == "manual" and p.get("msg") is not None:
+                        if act == "warn":
+                            rec["notice"] = p.get("msg") or warning_text(0)
+                        else:
+                            rec["msg"] = p.get("msg") or ""
                     if act == "timeout" and p.get("until"):
                         rec["until"] = max(rec["until"], float(p["until"]))
                     elif act == "ban":
@@ -226,16 +259,20 @@ class Wall:
                         self._sanctions[rec["ip"]].append((t, a))
             else:
                 act = p.get("action")
-                if act == "forgive":
+                if act == "ack":
+                    with self._lock:
+                        self._rec(a)["notice"] = ""
+                elif act == "forgive":
                     with self._lock:
                         rec = self._rec(a)
-                        rec["forgiven"], rec["until"], rec["ban"] = t, 0.0, False
+                        rec["forgiven"], rec["until"], rec["ban"], rec["msg"], rec["notice"] = t, 0.0, False, "", ""
                         for lst in self._sanctions.values():
                             lst[:] = [(tt, aa) for tt, aa in lst if aa != a]
                 elif act in ("ban", "timeout"):
                     with self._lock:
                         rec = self._rec(a)
                         rec["ip"] = p.get("ip") or rec["ip"]
+                        rec["msg"] = p.get("msg") or ""
                         if act == "ban":
                             rec["ban"] = True
                         else:

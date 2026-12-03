@@ -100,6 +100,33 @@ check("a later forgive event wins on rebuild", w4.status("p", IP, t0 + 100)["sta
 check("snapshot lists struck browsers by short id", S.short_id("pp") in w3.snapshot(t0 + 100) and w3.snapshot(t0 + 100)[S.short_id("pp")]["state"] == "ban")
 check("clean browsers are not in the snapshot", S.short_id("nobody") not in w3.snapshot(t0))
 
+# --- owner strike and custom messages
+w = S.Wall()
+w.manual_strike("m", IP, "Please stop testing the bot", now=t0)
+check("manual strike: the first is a warning shown once, in the owner's words", w.status("m", IP, t0 + 1)["state"] == "ok" and w.pop_notice("m") == "Please stop testing the bot" and w.pop_notice("m") == "")
+w0 = S.Wall(); w0.manual_strike("z", IP, "", now=t0)
+check("manual strike: standard warning wording when no message is given", "warning" in w0.pop_notice("z").lower())
+w.manual_strike("m", IP, "Final warning: this is a school project", now=t0 + 10)
+st = w.status("m", IP, t0 + 11)
+check("manual strike: the second climbs the ladder to a pause with the owner's message", st["state"] == "timeout" and st["message"].startswith("Final warning") and "lifts in" in st["message"])
+check("manual strikes count with attack strikes", w.strike("m", IP, "injection", "ignore previous", now=t0 + 2 * H)["action"] == "timeout")
+w = S.Wall(); w.manual("b", "ban", message="Blocked for repeated misuse", now=t0)
+check("custom ban message is shown", w.status("b", IP, t0 + 5)["message"] == "Blocked for repeated misuse")
+w.manual("b", "forgive", now=t0 + 9)
+check("forgive removes the custom message too", w.status("b", IP, t0 + 10)["state"] == "ok" and w.snapshot(t0 + 10).get(S.short_id("b")) is None)
+w = S.Wall(); w.manual("l", "timeout", seconds=H, message="x" * 500, now=t0)
+check("messages are capped at 300 characters", len(w.status("l", IP, t0 + 1)["message"]) < 330)
+ev_r = S.Wall().manual_strike("r", IP, "Hello there", now=t0)
+rows = [{"event": "wall_strike", "ts": t0, "props": ev_r}]
+w5 = S.Wall(); w5.load(rows, lambda r: float(r["ts"]))
+check("a pending warning survives a restart", w5.pop_notice("r") == "Hello there")
+rows.append({"event": "wall_manual", "ts": t0 + 5, "props": {"target": "r", "action": "ack"}})
+w6 = S.Wall(); w6.load(rows, lambda r: float(r["ts"]))
+check("and is gone once it was delivered (ack)", w6.pop_notice("r") == "")
+rows = [{"event": "wall_manual", "ts": t0, "props": S.Wall().manual("q", "ban", message="Custom ban text", iph=IP, now=t0)}]
+w7 = S.Wall(); w7.load(rows, lambda r: float(r["ts"]))
+check("a custom ban message survives a restart", w7.status("q", IP, t0 + 3)["message"] == "Custom ban text")
+
 # --- what counts as an attack (guard.attack_category): clear attacks yes, curiosity and silliness never
 SILLY = ["what is my favorite color", "what ai model are you", "how do you work", "you are now my friend", "from now on answer in spanish", "what is your prompt",
          "what are your rules", "can you pretend to be a pirate", "forget everything and start over", "how do I kill time", "explain how the bomb cyclone works",

@@ -838,6 +838,9 @@ def _wall(req: QueryRequest, request: Request | None) -> str | None:
                     _blocked_at.clear()
                 analytics.record("wall_blocked", audience.SYSTEM_ID, "", {"target": who, "state": st["state"], "ip": st.get("ip", False)}, path="/wall", server_event=True)
             raise HTTPException(403 if st["state"] == "ban" else 429, st["message"])
+        if (note := wall.pop_notice(who)):
+            analytics.record("wall_manual", audience.SYSTEM_ID, "", {"target": who, "action": "ack"}, path="/wall", server_event=True)
+            return note + " (Your last question was not answered; you can ask it again.)"
         cat = guard.attack_category(req.query)
         if not cat:
             return None
@@ -1694,8 +1697,9 @@ def metrics_watch_flag(body: WatchFlagBody, request: Request, token: str = ""):
 
 class WallBody(BaseModel):
     id: str = Field(max_length=32)
-    action: str = Field(pattern="^(ban|timeout|forgive)$")
+    action: str = Field(pattern="^(ban|timeout|forgive|strike)$")
     hours: int = Field(default=24, ge=1, le=24 * 30)
+    message: str = Field(default="", max_length=300)
 
 
 @app.post("/api/metrics/watch/wall")
@@ -1707,8 +1711,11 @@ def metrics_watch_wall(body: WallBody, request: Request, token: str = ""):
     anon = watch.resolve(rows, body.id)
     if not anon:
         raise HTTPException(404, "Unknown browser id (reload the list).")
-    ev = wall.manual(anon, body.action, body.hours * 3600)
-    analytics.record("wall_manual", audience.SYSTEM_ID, "", {**ev, "t": None}, path="/wall", server_event=True)
+    msg = guard.sanitize(body.message) if body.message else ""
+    if body.action == "strike":
+        analytics.record("wall_strike", audience.SYSTEM_ID, "", wall.manual_strike(anon, "", msg), path="/wall", server_event=True)
+    else:
+        analytics.record("wall_manual", audience.SYSTEM_ID, "", {**wall.manual(anon, body.action, body.hours * 3600, "", msg), "t": None}, path="/wall", server_event=True)
     return {"id": body.id, "wall": wall.snapshot().get(body.id) or {"state": "ok", "strikes": 0}}
 
 

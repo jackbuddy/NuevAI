@@ -322,4 +322,16 @@ H = {"x-metrics-token": "tok"}
 check("wall admin: needs the token", client.post("/api/metrics/watch/wall", json={"id": "x", "action": "ban"}).status_code in (401, 403))
 check("wall admin: an unknown browser is a 404", client.post("/api/metrics/watch/wall", json={"id": "nope", "action": "ban"}, headers=H).status_code == 404)
 check("wall admin: only known actions", client.post("/api/metrics/watch/wall", json={"id": "x", "action": "nuke"}, headers=H).status_code == 422)
+# owner warning and custom ban message reach the visitor
+fresh()
+_H = {"x-client-ua": "Mozilla/5.0", "x-client-ip": "203.0.113.90"}
+qs.wall.manual_strike("notice-1", "", "Please be kind to the bot")
+rn = client.post("/api/chat", json={"query": "what can you do", "anon_id": "notice-1"}, headers=_H)
+check("owner warning: shown once on the next message, in the owner's words", rn.status_code == 200 and rn.json()["answer"].startswith("Please be kind to the bot") and rn.json()["route"] == "wall")
+rn2 = client.post("/api/chat", json={"query": "what can you do", "anon_id": "notice-1"}, headers=_H)
+check("owner warning: the following message is answered normally", rn2.status_code == 200 and "Please be kind" not in rn2.json()["answer"])
+qs.wall.manual("notice-2", "ban", message="You were blocked by the Nueva AI team.")
+rb2 = client.post("/api/chat", json={"query": "hi", "anon_id": "notice-2"}, headers=_H)
+check("custom ban message is what the visitor sees", rb2.status_code == 403 and rb2.json()["detail"] == "You were blocked by the Nueva AI team.")
+
 T.done()

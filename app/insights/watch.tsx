@@ -132,10 +132,11 @@ function Detail({ id, days, api, onBack }: { id: string; days: number; api: Ctx[
     try { await api('/api/metrics/watch-flag', { method: 'POST', body: JSON.stringify({ id, flag: on, note }) }); await load(); } catch (e: any) { setErr(e.message || 'Could not save.'); }
     setBusy(false);
   };
-  const wallDo = async (action: 'ban' | 'timeout' | 'forgive') => {
+  const [msg, setMsg] = useState('');
+  const wallDo = async (action: 'ban' | 'timeout' | 'forgive' | 'strike') => {
     if (action === 'ban' && !window.confirm('Ban this browser from the assistant until you forgive it?')) return;
     setBusy(true);
-    try { await api('/api/metrics/watch-wall', { method: 'POST', body: JSON.stringify({ id, action, hours: 24 }) }); await load(); } catch (e: any) { setErr(e.message || 'Could not save.'); }
+    try { await api('/api/metrics/watch-wall', { method: 'POST', body: JSON.stringify({ id, action, hours: 24, message: msg }) }); setMsg(''); await load(); } catch (e: any) { setErr(e.message || 'Could not save.'); }
     setBusy(false);
   };
   return (
@@ -158,7 +159,10 @@ function Detail({ id, days, api, onBack }: { id: string; days: number; api: Ctx[
               {d.flagged && <button type="button" disabled={busy} onClick={() => flag(false)} className="tap-box rounded-full px-4 py-1.5 text-xs font-semibold underline">Unflag</button>}
             </div>
             <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-[var(--line)] pt-3">
-              <span className="text-xs font-semibold">Wall</span><WallPill w={d.wall ?? { state: 'ok', strikes: 0 }} />
+              <span className="text-xs font-semibold">Wall</span><WallPill w={d.wall ?? { state: 'ok', strikes: 0 }} />{d.wall?.notice_pending && <Pill tone="info">Warning waiting for their next message</Pill>}{d.wall?.custom && !d.wall?.notice_pending && <Pill tone="info">Custom message</Pill>}
+              <label className="sr-only" htmlFor="wall-msg">Message to this person (optional)</label>
+              <input id="wall-msg" value={msg} maxLength={300} onChange={(e) => setMsg(e.target.value)} placeholder="Message they will see (optional; blank uses the standard wording)" className="surface-2 min-w-0 basis-full rounded-lg px-3 py-1.5 text-sm" />
+              <button type="button" disabled={busy} onClick={() => wallDo('strike')} className="tap-box rounded-full px-3 py-1 text-xs font-semibold underline">Add a strike</button>
               <button type="button" disabled={busy} onClick={() => wallDo('timeout')} className="tap-box rounded-full px-3 py-1 text-xs font-semibold underline">Pause 24h</button>
               <button type="button" disabled={busy} onClick={() => wallDo('ban')} className="tap-box rounded-full px-3 py-1 text-xs font-semibold text-rose-800 underline">Ban</button>
               {d.wall && (d.wall.state !== 'ok' || d.wall.strikes > 0) && <button type="button" disabled={busy} onClick={() => wallDo('forgive')} className="tap-box rounded-full px-3 py-1 text-xs font-semibold underline">Forgive (clear strikes)</button>}
