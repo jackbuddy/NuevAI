@@ -4,15 +4,8 @@ Only things a person must do or decide. Older logs (prompt queue, audits, per-br
 that introduced this version. Verify an item is still true before acting.
 
 ## Run once
-- **Delete the flagged rows** (hidden from retrieval, still in the table). Review, then delete:
-  ```sql
-  select chunk_id, metadata->>'source' as source, metadata->>'title' as title, metadata->>'flag_reason' as reason
-  from document_chunks_v2 where metadata->>'superseded' = 'true' and metadata->>'flagged_at' is not null order by 4, 1;
-  delete from document_chunks_v2 where metadata->>'superseded' = 'true' and metadata->>'flagged_at' is not null;
-  ```
-  (`python scripts/flag_rows.py --sql` prints the same.) Afterwards `python run_pipeline.py --stages chunk,index --additive-only --keep-expired --only-source nexus,google_doc`
-  re-adds the credential-bearing chunks with the secrets removed. Other superseded rows are pruned with `python run_pipeline.py --stages index --dry-run`, then `--prune`.
-- **Keyword search:** confirm `supabase/fts.sql` has been applied (GIN index + `search_chunks_fts`). Without it retrieval is vector-only (`FTS_ENABLED`, `rag.py`).
+- **Re-add the credential-bearing chunks without secrets** (the flagged rows were deleted): `python run_pipeline.py --stages chunk,index --additive-only --keep-expired --only-source nexus,google_doc`.
+  Remaining superseded rows: check with `python run_pipeline.py --stages index --dry-run`, then `--prune`.
 - **Production settings** (see README "Configuration and defaults"): set `PROXY_KEY` on both Vercel and Render, a private `WALL_SALT`, and `WALL_BYPASS_KEY` for your own testing.
 - **Google ingest:** the OAuth consent screen must be "In production" or the refresh token expires after 7 days (README "Auto-ingestion").
 
