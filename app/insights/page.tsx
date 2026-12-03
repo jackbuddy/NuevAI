@@ -5,6 +5,7 @@ import { Logo } from '@/components/Logo';
 import { isInternal, setInternal } from '@/lib/analytics';
 import { Adoption, AudiencePanel, Engagement, FirstVisit, Notes, Overview, Questions, Quality, Recent, System, Usage, type Ctx, type M } from './sections';
 import { GroqLimit, WatchList } from './watch';
+import { Hub } from './hub';
 import { ago, Help, pac, Pill } from './ui';
 
 const TOKEN_KEY = 'nuevai.metrics.token';
@@ -98,7 +99,7 @@ export default function Insights() {
     return { bad, text: `Data ${bad ? 'needs attention' : 'healthy'} · last event ${ago(last)} · ${h.queued} queued · ${h.dropped} dropped · ${h.flush_err} flush errors · table ${h.table_ok === false ? 'MISSING' : 'ok'}${m?.meta.truncated ? ' · TRUNCATED' : ''}` };
   }, [h, m]);
 
-  const ctx: Ctx = { m, api, days, aud, setAud: pickAud, reload };
+  const ctx: Ctx = { m, api, days, aud, setAud: pickAud, reload, go: (t: string) => { if (TABS.some((x) => x.id === t)) pickTab(t as TabId); } };
   const onTab = (e: React.KeyboardEvent) => {
     const i = TABS.findIndex((x) => x.id === tab);
     const n = e.key === 'ArrowRight' ? (i + 1) % TABS.length : e.key === 'ArrowLeft' ? (i + TABS.length - 1) % TABS.length : e.key === 'Home' ? 0 : e.key === 'End' ? TABS.length - 1 : -1;
@@ -150,7 +151,7 @@ export default function Insights() {
               </div>
               <div id="panel" role="tabpanel" aria-labelledby={`tab-${tab}`} className="pt-4">
                 <p className="ink-2 mb-3 text-xs">{m.meta.window.start ? `${pac(m.meta.window.start, { month: 'short', day: 'numeric', hour: 'numeric' })} to ${pac(m.meta.window.end, { month: 'short', day: 'numeric', hour: 'numeric' })} PT` : 'All time'} · <Pill tone={aud === 'users' ? 'info' : 'neutral'}>{AUDS.find((a) => a.id === aud)?.label}</Pill>{' '}{m.meta.profile_source !== 'sql_all_time' && <Pill tone="warn">first-seen from loaded rows only</Pill>}</p>
-                {tab === 'overview' && <Overview {...ctx} />}
+                {tab === 'overview' && <Hub {...ctx} />}
                 {tab === 'firstvisit' && <FirstVisit {...ctx} />}
                 {tab === 'adoption' && <Adoption {...ctx} />}
                 {tab === 'usage' && <Usage {...ctx} />}

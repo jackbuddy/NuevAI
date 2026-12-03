@@ -8,7 +8,7 @@ import { Bars, Card, catColor, DataTable, Delta, Empty, fmtInt, fmtMs, fmtPct, f
 /* eslint-disable @typescript-eslint/no-explicit-any */
 export type M = any;
 export type Api = (path: string, init?: RequestInit) => Promise<any>;
-export interface Ctx { m: M; api: Api; days: number; aud: string; setAud: (a: string) => void; reload: () => void }
+export interface Ctx { m: M; api: Api; days: number; aud: string; setAud: (a: string) => void; reload: () => void; go?: (tab: string) => void }
 
 const RANGE_LABEL: Record<number, string> = { 1: '24 hours', 7: '7 days', 30: '30 days', 90: '90 days', 0: 'all time' };
 export const rangeLabel = (d: number) => RANGE_LABEL[d] ?? `${d} days`;

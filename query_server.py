@@ -837,9 +837,10 @@ def _wall(req: QueryRequest, request: Request | None) -> str | None:
                 if len(_blocked_at) > 5000:
                     _blocked_at.clear()
                 analytics.record("wall_blocked", audience.SYSTEM_ID, "", {"target": who, "state": st["state"], "ip": st.get("ip", False)}, path="/wall", server_event=True)
+            wall.note_blocked(who)
             raise HTTPException(403 if st["state"] == "ban" else 429, st["message"])
         if (note := wall.pop_notice(who)):
-            analytics.record("wall_manual", audience.SYSTEM_ID, "", {"target": who, "action": "ack"}, path="/wall", server_event=True)
+            analytics.record("wall_manual", audience.SYSTEM_ID, "", {"target": who, "action": "ack", "t": time.time()}, path="/wall", server_event=True)
             return note + " (Your last question was not answered; you can ask it again.)"
         cat = guard.attack_category(req.query)
         if not cat:
@@ -1697,7 +1698,7 @@ def metrics_watch_flag(body: WatchFlagBody, request: Request, token: str = ""):
 
 class WallBody(BaseModel):
     id: str = Field(max_length=32)
-    action: str = Field(pattern="^(ban|timeout|forgive|strike)$")
+    action: str = Field(pattern="^(ban|timeout|forgive|strike|message)$")
     hours: int = Field(default=24, ge=1, le=24 * 30)
     message: str = Field(default="", max_length=300)
 
@@ -1712,7 +1713,11 @@ def metrics_watch_wall(body: WallBody, request: Request, token: str = ""):
     if not anon:
         raise HTTPException(404, "Unknown browser id (reload the list).")
     msg = guard.sanitize(body.message) if body.message else ""
-    if body.action == "strike":
+    if body.action == "message":
+        if not msg.strip():
+            raise HTTPException(400, "Type a message to send.")
+        analytics.record("wall_manual", audience.SYSTEM_ID, "", wall.send_message(anon, msg), path="/wall", server_event=True)
+    elif body.action == "strike":
         analytics.record("wall_strike", audience.SYSTEM_ID, "", wall.manual_strike(anon, "", msg), path="/wall", server_event=True)
     else:
         analytics.record("wall_manual", audience.SYSTEM_ID, "", {**wall.manual(anon, body.action, body.hours * 3600, "", msg), "t": None}, path="/wall", server_event=True)

@@ -81,7 +81,7 @@ class Wall:
 
     # ------------------------------------------------------------------ internals
     def _rec(self, anon: str) -> dict:
-        return self._b.setdefault(anon, {"pts": [], "forgiven": 0.0, "until": 0.0, "ban": False, "ip": "", "last": None, "msg": "", "notice": ""})
+        return self._b.setdefault(anon, {"pts": [], "forgiven": 0.0, "until": 0.0, "ban": False, "ip": "", "last": None, "msg": "", "notice": "", "notice_at": 0.0, "delivered_at": 0.0, "blocked_at": 0.0})
 
     def _total(self, r: dict, now: float) -> int:
         lo = max(now - DECAY_S, r["forgiven"])
@@ -167,7 +167,7 @@ class Wall:
         with self._lock:
             r = self._rec(anon)
             if out["action"] == "warn":
-                r["notice"] = message or out["message"]
+                r["notice"], r["notice_at"], r["delivered_at"] = message or out["message"], now, 0.0
             else:
                 r["msg"] = message
         return {**out["event"], "msg": message}
@@ -178,8 +178,24 @@ class Wall:
             r = self._b.get(anon)
             if not r or not r["notice"]:
                 return ""
-            n, r["notice"] = r["notice"], ""
+            n, r["notice"], r["delivered_at"] = r["notice"], "", self._clock()
             return n
+
+    def send_message(self, anon: str, message: str, now: float | None = None) -> dict:
+        """Owner sends a message with no strike: shown once as the reply to the browser's next message. -> the event to persist."""
+        now = self._clock() if now is None else now
+        message = (message or "").strip()[:300]
+        if not message:
+            raise ValueError("empty message")
+        with self._lock:
+            r = self._rec(anon)
+            r["notice"], r["notice_at"], r["delivered_at"] = message, now, 0.0
+        return {"target": anon, "action": "message", "msg": message, "t": now}
+
+    def note_blocked(self, anon: str, now: float | None = None) -> None:
+        """The browser tried to chat while paused or banned (so it saw the message)."""
+        with self._lock:
+            self._rec(anon)["blocked_at"] = self._clock() if now is None else now
 
     def manual(self, anon: str, action: str, seconds: float = 0, iph: str = "", message: str = "", now: float | None = None) -> dict:
         """Owner action: ban | timeout | forgive. `message` (<= 300 characters) replaces the standard wording while it lasts. -> the event to persist."""
@@ -213,11 +229,12 @@ class Wall:
             for a, r in self._b.items():
                 tot = self._total(r, now)
                 state = "ban" if r["ban"] else "timeout" if r["until"] > now else "ok"
-                if not tot and state == "ok" and not r["notice"]:
+                if not tot and state == "ok" and not r["notice"] and not r["delivered_at"] and not r["blocked_at"]:
                     continue
                 last = r["pts"][-1] if r["pts"] else None
                 out[short_id(a)] = {"strikes": tot, "state": state, "until": r["until"] if state == "timeout" else None, "last_cat": last[2] if last else None, "last_at": last[0] if last else None,
-                            "custom": bool(r["msg"] or r["notice"]), "notice_pending": bool(r["notice"])}
+                            "custom": bool(r["msg"] or r["notice"]), "notice_pending": bool(r["notice"]), "notice_at": r["notice_at"] or None,
+                            "delivered_at": r["delivered_at"] or None, "blocked_at": r["blocked_at"] or None}
             return out
 
     def standing(self, anon: str, now: float | None = None) -> bool:
@@ -230,7 +247,7 @@ class Wall:
     # ------------------------------------------------------------------ persistence
     def load(self, rows, ts_of) -> int:
         """Rebuild from analytics rows (events wall_strike / wall_manual), oldest first. ts_of(row) -> epoch seconds. Returns events applied."""
-        ev = sorted((r for r in rows if r.get("event") in ("wall_strike", "wall_manual")), key=ts_of)
+        ev = sorted((r for r in rows if r.get("event") in ("wall_strike", "wall_manual", "wall_blocked")), key=ts_of)
         n = 0
         with self._lock:
             self._b.clear()
@@ -240,6 +257,11 @@ class Wall:
             a, t = p.get("target"), ts_of(r)
             if not a:
                 continue
+            if r["event"] == "wall_blocked":
+                with self._lock:
+                    self._rec(a)["blocked_at"] = t
+                n += 1
+                continue
             if r["event"] == "wall_strike":
                 with self._lock:
                     rec = self._rec(a)
@@ -248,7 +270,7 @@ class Wall:
                     act = p.get("action")
                     if p.get("cat") == "manual" and p.get("msg") is not None:
                         if act == "warn":
-                            rec["notice"] = p.get("msg") or warning_text(0)
+                            rec["notice"], rec["notice_at"], rec["delivered_at"] = p.get("msg") or warning_text(0), t, 0.0
                         else:
                             rec["msg"] = p.get("msg") or ""
                     if act == "timeout" and p.get("until"):
@@ -261,7 +283,12 @@ class Wall:
                 act = p.get("action")
                 if act == "ack":
                     with self._lock:
-                        self._rec(a)["notice"] = ""
+                        rec = self._rec(a)
+                        rec["notice"], rec["delivered_at"] = "", t
+                elif act == "message":
+                    with self._lock:
+                        rec = self._rec(a)
+                        rec["notice"], rec["notice_at"], rec["delivered_at"] = p.get("msg") or "", t, 0.0
                 elif act == "forgive":
                     with self._lock:
                         rec = self._rec(a)
