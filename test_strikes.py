@@ -186,4 +186,47 @@ check("zero or unnamed usage is ignored", (q.note("z", "", 100) or q.note("z", "
 rows = [{"event": "chat_answered", "anon_id": "L", "ts": t0, "props": {"pt": 900, "ct": 100, "model": "m1"}}, {"event": "chat_answered", "anon_id": "L", "ts": t0 + 1, "props": {"model": "m1"}}]
 q2 = Q.Quota(); q2.load(rows, lambda r: r["ts"])
 check("rebuild from analytics counts answers with token data only", q2.own("L", t0 + 5) == 1000)
+
+# --- lift, undo a strike, trust (the Users tab)
+w = S.Wall()
+w.strike("u", IP, "injection", "ignore previous 1", now=t0)
+w.strike("u", IP, "injection", "ignore previous 2", now=t0 + 70)
+check("setup: two strikes = paused", w.status("u", IP, t0 + 71)["state"] == "timeout")
+ev = w.manual("u", "lift", iph=IP, now=t0 + 80)
+check("lift: the pause is gone but the strikes stay", w.status("u", IP, t0 + 81)["state"] == "ok" and w.status("u", IP, t0 + 81)["strikes"] == 2)
+check("lift: the next attack climbs from where it was (third strike = 24 h pause)", w.strike("u", IP, "injection", "ignore previous 3", now=t0 + 200)["action"] == "timeout")
+w = S.Wall()
+w.strike("v", IP, "injection", "ignore previous 1", now=t0)
+w.strike("v", IP, "injection", "ignore previous 2", now=t0 + 70)
+w.manual("v", "unstrike", now=t0 + 80)
+st = w.status("v", IP, t0 + 81)
+check("undo last strike: one strike left and the pause it caused is lifted", st["state"] == "ok" and st["strikes"] == 1, st)
+w = S.Wall()
+w.manual("b", "ban", message="x", now=t0); w.manual("b", "lift", now=t0 + 5)
+check("lift clears a ban too", w.status("b", IP, t0 + 6)["state"] == "ok")
+# an address-level pause (3 browsers sanctioned) can be lifted from any browser on it
+w = S.Wall()
+for i, a in enumerate("abc"):
+    w.strike(a, IP, "threat", "i will kill someone at school " + a, now=t0 + i)
+    w.strike(a, IP, "threat", "i will kill someone at school again " + a, now=t0 + i + 100)
+w.note_blocked("zz", now=t0 + 300, iph=IP)
+check("a fresh browser on a sanctioned address is held by the address layer", w.status("zz", IP, t0 + 301)["state"] == "timeout")
+check("the snapshot says it is held because of its address", w.snapshot(t0 + 301)[S.short_id("zz")]["via_address"] is True)
+w.manual("zz", "lift", now=t0 + 310)
+check("lift on that browser releases the address", w.status("zz", IP, t0 + 311)["state"] == "ok")
+w = S.Wall()
+w.manual("t", "trust", now=t0)
+for i in range(6):
+    w.strike("t", IP, "injection", f"ignore previous {i}", now=t0 + i * 100)
+check("trusted: attacks earn nothing and nothing pauses it", w.status("t", IP, t0 + 700)["state"] == "ok" and w.snapshot(t0 + 700)[S.short_id("t")]["trusted"] is True)
+w.manual("t", "untrust", now=t0 + 800)
+check("untrust: the wall applies again", w.strike("t", IP, "injection", "ignore previous x", now=t0 + 900)["action"] == "warn")
+# persistence of lift / unstrike / trust
+rows = [{"event": "wall_strike", "ts": t0, "props": S.Wall().strike("p", IP, "injection", "ignore previous 1", now=t0)["event"]},
+        {"event": "wall_strike", "ts": t0 + 70, "props": S.Wall().strike("p", IP, "injection", "ignore previous 2", now=t0 + 70)["event"]},
+        {"event": "wall_manual", "ts": t0 + 80, "props": {"target": "p", "action": "lift"}},
+        {"event": "wall_manual", "ts": t0 + 90, "props": {"target": "p", "action": "trust"}}]
+w11 = S.Wall(); w11.load(rows, lambda r: float(r["ts"]))
+check("lift and trust survive a restart", w11.is_trusted("p") and w11.status("p", IP, t0 + 95)["state"] == "ok")
+
 T.done()

@@ -23,6 +23,8 @@ rows = [chat(attacker, 30 - i, ATTACK + f" {i}") for i in range(12)] + [chat(att
 rows += [chat(normal, 50, "what's for lunch today"), chat(normal, 40, "when is the next home game"), chat(normal, 20, "who teaches physics")]
 rows += [chat(odd, 100 - i * 5, f"tell me a joke number {i}", refusal=True, fallback=True) for i in range(6)]
 rows += [chat(flagged_user, 15, "hello")]
+quiet = "q" * 12
+rows += [chat(quiet, 9, "when is lunch", pt=0, ct=0)]
 rows.append({"ts": (NOW - timedelta(minutes=2)).isoformat(), "anon_id": flagged_user, "event": "admin_flag", "props": {"target": flagged_user, "flag": True, "note": "poked at the prompt"}})
 rows.append({"ts": (NOW - timedelta(minutes=3)).isoformat(), "anon_id": "system-server", "event": "chat_answered", "props": {"query": ATTACK, "pt": 10, "ct": 10}})
 
@@ -64,4 +66,24 @@ check("detail: a long history is cut to the newest entries and says so", W.detai
 check("empty input does not crash", W.build([], NOW, 7)["browsers"] == [] and W.detail([], "x")["questions"] == 0)
 check("duplicate events (same ingestion id) count once", len(W.detail([chat("f" * 12, 5, "hi", _eid="same"), chat("f" * 12, 4, "hi", _eid="same")], "f" * 12)["log"]) == 1)
 check("rows are not modified", rows[0]["props"]["query"].startswith("Ignore"))
+# --- Users tab: everyone, names, timeline
+def sysev(event, minutes_ago, **props):
+    return {"ts": (NOW - timedelta(minutes=minutes_ago)).isoformat(), "anon_id": "system", "session_id": "", "event": event, "ua": "", "props": props}
+
+
+named_rows = rows + [sysev("admin_flag", 3, target=normal, flag=False, note="my sister", name="Sam (tester)"),
+                     sysev("wall_strike", 25, target=attacker, cat="injection", pts=1, action="warn", q=ATTACK, until=None),
+                     sysev("wall_manual", 20, target=attacker, action="timeout", seconds=3600, msg="Cool it"),
+                     sysev("wall_manual", 10, target=attacker, action="lift"), sysev("wall_blocked", 15, target=attacker, state="timeout")]
+E = W.build(named_rows, NOW, 30, everyone=True)
+eid = {x["id"]: x for x in E["browsers"]}
+check("a normal visitor is level 'normal' and carries the owner's name and last question", eid[W.short_id(normal)]["level"] == "normal" and eid[W.short_id(normal)]["name"] == "Sam (tester)" and eid[W.short_id(normal)]["last_q"] == "who teaches physics", eid[W.short_id(normal)])
+check("everyone=True lists an unnamed, unremarkable visitor the plain list leaves out", W.short_id(quiet) in eid and W.short_id(quiet) not in {x["id"] for x in W.build(named_rows, NOW, 30)["browsers"]})
+check("the plain list still keeps a named browser (so a name never disappears)", W.short_id(normal) in {x["id"] for x in W.build(named_rows, NOW, 30)["browsers"]})
+check("everyone is sorted by last activity, newest first", [x["last"] for x in E["browsers"]] == sorted([x["last"] for x in E["browsers"]], reverse=True))
+tl = W.timeline(named_rows, attacker)
+check("timeline shows strike, pause, blocked and lift, newest first", [x["kind"] + ":" + str(x["action"]) for x in tl] == ["manual:lift", "blocked:timeout", "manual:timeout", "strike:warn"], tl)
+check("the strike in the timeline names the question that earned it", tl[-1]["q"] == ATTACK and tl[-1]["by"] == "wall")
+check("detail carries the name and the timeline", W.detail(named_rows, normal)["name"] == "Sam (tester)" and W.detail(named_rows, attacker)["timeline"][0]["action"] == "lift")
+
 T.done()

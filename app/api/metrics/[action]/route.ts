@@ -5,7 +5,7 @@ export const maxDuration = 60;
 
 /** Token-gated sub-endpoints of the Insights dashboard: day (hourly timeline), inspect (question drill-down), flagged (answers to review), ids + mark (audience management),
  *  whoami (token check). Only these names are forwarded; the query string is rebuilt from an allow-list. */
-const GET_ACTIONS: Record<string, string[]> = { day: ['date', 'aud'], inspect: ['key', 'days', 'aud'], flagged: ['days', 'aud'], ids: [], whoami: [], watch: ['days'], 'watch-user': ['id', 'days'] };
+const GET_ACTIONS: Record<string, string[]> = { day: ['date', 'aud'], inspect: ['key', 'days', 'aud'], flagged: ['days', 'aud'], ids: [], whoami: [], watch: ['days'], users: ['days'], 'watch-user': ['id', 'days'] };
 const POST_ACTIONS = new Set(['mark', 'watch-flag', 'watch-wall', 'groq-check']);
 /** Public action name -> backend path (nested paths cannot be a single dynamic segment). */
 const BACKEND_PATH: Record<string, string> = { 'watch-user': 'watch/user', 'watch-flag': 'watch/flag', 'watch-wall': 'watch/wall' };

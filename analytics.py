@@ -329,10 +329,10 @@ class Analytics:
         return out
 
     # ---- watch list (watch.py): who to look at, what one browser asked, and the owner's flags
-    def watch(self, days: int) -> dict:
+    def watch(self, days: int, everyone: bool = False) -> dict:
         import watch
         rows, truncated = self.raw_window(days)
-        out = watch.build(rows, datetime.now(timezone.utc), days, self._profiles(), self.overrides(), flags=self._watch_mem)
+        out = watch.build(rows, datetime.now(timezone.utc), days, self._profiles(), self.overrides(), flags=self._watch_mem, everyone=everyone)
         out["truncated_source"] = truncated
         return out
 
@@ -345,7 +345,7 @@ class Analytics:
         prof = next((x for x in (self._profiles() or []) if x.get("anon_id") == anon), None)
         return watch.detail(rows, anon, prof, flags=self._watch_mem)
 
-    def watch_flag(self, short_id: str, flag: bool, note: str, days: int = 90) -> dict:
+    def watch_flag(self, short_id: str, flag: bool, note: str, days: int = 90, name: str = "") -> dict:
         """Flag or unflag a browser. Stored as an `admin_flag` event (latest wins) and kept in memory so the list reflects it at once."""
         import watch
         import audience as _aud
@@ -354,10 +354,11 @@ class Analytics:
         if not anon:
             raise KeyError("unknown id")
         note = (note or "")[:200]
-        self._watch_mem[anon] = {"flag": bool(flag), "note": note, "at": datetime.now(timezone.utc).isoformat()}
-        self.record("admin_flag", _aud.SYSTEM_ID, "", {"target": anon, "flag": bool(flag), "note": note}, server_event=True)
+        name = " ".join((name or "").split())[:60]
+        self._watch_mem[anon] = {"flag": bool(flag), "note": note, "name": name, "at": datetime.now(timezone.utc).isoformat()}
+        self.record("admin_flag", _aud.SYSTEM_ID, "", {"target": anon, "flag": bool(flag), "note": note, "name": name}, server_event=True)
         self._out_cache.clear()
-        return {"id": short_id, "flagged": bool(flag), "note": note}
+        return {"id": short_id, "flagged": bool(flag), "note": note, "name": name}
 
     def heaviest(self, limit: int = 40) -> dict:
         import insights

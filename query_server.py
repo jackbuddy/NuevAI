@@ -842,7 +842,7 @@ def _wall(req: QueryRequest, request: Request | None) -> str | None:
                 if len(_blocked_at) > 5000:
                     _blocked_at.clear()
                 analytics.record("wall_blocked", audience.SYSTEM_ID, "", {"target": who, "state": st["state"], "ip": st.get("ip", False)}, path="/wall", server_event=True)
-            wall.note_blocked(who)
+            wall.note_blocked(who, iph=iph)
             raise HTTPException(403 if st["state"] == "ban" else 429, st["message"])
         if (note := wall.pop_notice(who)):
             analytics.record("wall_manual", audience.SYSTEM_ID, "", {"target": who, "action": "ack", "t": time.time()}, path="/wall", server_event=True)
@@ -875,7 +875,7 @@ def _hold_reason(req: QueryRequest, request: Request | None) -> str | None:
         if request is None or _wall_exempt(req, request):
             return None
         who, _ = _who(req, request)
-        if not who:
+        if not who or wall.is_trusted(who):
             return None
         return quota_ledger.decide(who, wall.standing(who) and who not in _flagged_ids, [LLM_MODEL] + [m for m in FALLBACK_MODELS if m != LLM_MODEL], groq_usage.LIMITS["tpd"])
     except Exception:
@@ -1674,6 +1674,20 @@ def metrics_watch(request: Request, days: int = 30, token: str = ""):
     return out
 
 
+@app.get("/api/metrics/users")
+def metrics_users(request: Request, days: int = 30, token: str = ""):
+    """Every browser that asked something in the range (not only suspicious ones), with the owner's name and note, wall state and last question. Moderation view."""
+    _check_token(request, token)
+    out = analytics.watch(_clamp_days(days), everyone=True)
+    snap = wall.snapshot()
+    ids = {b["id"] for b in out.get("browsers", [])}
+    for b in out.get("browsers", []):
+        b["wall"] = snap.get(b["id"])
+    out["wall_only"] = [{"id": k, **v} for k, v in snap.items() if k not in ids][:100]
+    out["quota"] = {**quota_ledger.snapshot([LLM_MODEL] + [m for m in FALLBACK_MODELS if m != LLM_MODEL], groq_usage.LIMITS["tpd"]), "flagged": len(_flagged_ids)}
+    return out
+
+
 @app.get("/api/metrics/watch/user")
 def metrics_watch_user(request: Request, id: str = Query("", max_length=32), days: int = 90, token: str = ""):
     _check_token(request, token)
@@ -1689,13 +1703,14 @@ class WatchFlagBody(BaseModel):
     id: str = Field(max_length=32)
     flag: bool
     note: str = Field(default="", max_length=200)
+    name: str = Field(default="", max_length=60)
 
 
 @app.post("/api/metrics/watch/flag")
 def metrics_watch_flag(body: WatchFlagBody, request: Request, token: str = ""):
     _check_token(request, token)
     try:
-        out = analytics.watch_flag(body.id, body.flag, body.note)
+        out = analytics.watch_flag(body.id, body.flag, body.note, name=guard.sanitize(body.name) if body.name else "")
         import watch
         rows, _ = analytics.raw_window(90)
         a_id = watch.resolve(rows, body.id)
@@ -1708,8 +1723,9 @@ def metrics_watch_flag(body: WatchFlagBody, request: Request, token: str = ""):
 
 class WallBody(BaseModel):
     id: str = Field(max_length=32)
-    action: str = Field(pattern="^(ban|timeout|forgive|strike|message)$")
-    hours: int = Field(default=24, ge=1, le=24 * 30)
+    action: str = Field(pattern="^(ban|timeout|forgive|strike|message|lift|unstrike|trust|untrust)$")
+    hours: int = Field(default=24, ge=1, le=24 * 90)
+    minutes: int = Field(default=0, ge=0, le=60 * 24 * 90)         # when set, the pause lasts this many minutes instead of `hours`
     message: str = Field(default="", max_length=300)
 
 
@@ -1730,7 +1746,8 @@ def metrics_watch_wall(body: WallBody, request: Request, token: str = ""):
     elif body.action == "strike":
         analytics.record("wall_strike", audience.SYSTEM_ID, "", wall.manual_strike(anon, "", msg), path="/wall", server_event=True)
     else:
-        analytics.record("wall_manual", audience.SYSTEM_ID, "", {**wall.manual(anon, body.action, body.hours * 3600, "", msg), "t": None}, path="/wall", server_event=True)
+        secs = (body.minutes * 60) if body.minutes else body.hours * 3600
+        analytics.record("wall_manual", audience.SYSTEM_ID, "", {**wall.manual(anon, body.action, secs, "", msg), "t": None}, path="/wall", server_event=True)
     return {"id": body.id, "wall": wall.snapshot().get(body.id) or {"state": "ok", "strikes": 0}}
 
 

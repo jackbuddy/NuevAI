@@ -3,12 +3,12 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Bars, Card, Empty, fmtInt, fmtPct, HBars, Kpi, Meter, Notice, pac, Pill, SimpleTable, ago } from './ui';
 import type { Ctx } from './sections';
+import { Detail, WallPill, when } from './moderate';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 // Two owner tools: how much of the Groq free plan is used (groq_usage.py) and a watch list of browsers that look like abuse (watch.py).
 
 const mins = (s?: number | null) => (s == null ? '—' : s < 90 ? `${Math.round(s)}s` : s < 5400 ? `${Math.round(s / 60)}m` : `${(s / 3600).toFixed(1)}h`);
-const when = (iso?: string | null) => (iso ? pac(iso, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : '—');
 const TONE: Record<string, 'good' | 'warn' | 'bad'> = { ok: 'good', warning: 'warn', fallback: 'warn', degraded: 'bad' };
 
 function TokenBreakdown({ tb }: { tb: any }) {
@@ -105,14 +105,6 @@ export function GroqLimit({ m, api, reload }: Ctx) {
   );
 }
 
-const WALL_TONE: Record<string, 'good' | 'warn' | 'bad'> = { ok: 'good', timeout: 'warn', ban: 'bad' };
-const WALL_LABEL: Record<string, string> = { ok: 'Clear', timeout: 'Paused', ban: 'Banned' };
-const until = (t?: number | null) => (t ? new Date(t * 1000).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : '');
-function WallPill({ w }: { w?: any }) {
-  if (!w) return <span className="ink-2 text-xs">—</span>;
-  return <span className="text-xs"><Pill tone={WALL_TONE[w.state] ?? 'neutral'}>{WALL_LABEL[w.state] ?? w.state}</Pill> {w.strikes ? `${w.strikes} strike${w.strikes === 1 ? '' : 's'}` : ''}{w.state === 'timeout' && w.until ? ` until ${until(w.until)}` : ''}</span>;
-}
-
 export const OPEN_KEY = 'insights.openBrowser';
 function HistoryButton({ id, onOpen }: { id: string; onOpen: (id: string) => void }) {
   return (
@@ -151,7 +143,7 @@ export function WatchList({ api, days }: Ctx) {
         <SimpleTable empty="No browser stands out." head={['History', 'Level', 'Wall', 'Score', 'Questions', 'Tokens', 'Share', 'Signals', 'Examples']}
           rows={w.browsers.map((b: any) => {
             const sig = [...Object.entries(b.signals.guard).map(([k, n]) => `${w.labels[k] ?? k} ×${n}`), b.signals.refused_other ? `refused ×${b.signals.refused_other}` : '', b.signals.burst ? 'burst' : '', b.signals.repeated_questions ? 'repeats' : '', b.signals.rate_limited ? `rate-limited ×${b.signals.rate_limited}` : ''].filter(Boolean);
-            return [<HistoryButton key="i" id={b.id} onOpen={setOpen} />, <Pill key="l" tone={LEVEL[b.level].tone}>{LEVEL[b.level].label}</Pill>, <WallPill key="w" w={b.wall} />, b.score, fmtInt(b.questions), fmtInt(b.tokens), fmtPct(b.signals.token_share),
+            return [<span key="i"><HistoryButton id={b.id} onOpen={setOpen} />{b.name && <span className="mt-1 block text-xs font-semibold">{b.name}</span>}</span>, <Pill key="l" tone={LEVEL[b.level].tone}>{LEVEL[b.level].label}</Pill>, <WallPill key="w" w={b.wall} />, b.score, fmtInt(b.questions), fmtInt(b.tokens), fmtPct(b.signals.token_share),
               <span key="s" className="block max-w-xs whitespace-normal text-xs">{sig.join(' · ') || '—'}{b.note ? <em> — {b.note}</em> : null}</span>,
               <span key="x" className="ink-2 block max-w-xs whitespace-normal text-xs">{b.samples.map((s: string) => `“${s}”`).join(' ')}</span>];
           })} />
@@ -160,103 +152,6 @@ export function WatchList({ api, days }: Ctx) {
         <Card title="Struck or blocked, not on the list above" help="Browsers the wall has acted on that the score would not list in this range.">
           <SimpleTable head={['History', 'Wall', 'Last attack']} rows={w.wall_only.map((x: any) => [<HistoryButton key="i" id={x.id} onOpen={setOpen} />, <WallPill key="w" w={x} />, x.last_cat ?? '—'])} />
         </Card>
-      )}
-    </div>
-  );
-}
-
-function Detail({ id, days, api, onBack }: { id: string; days: number; api: Ctx['api']; onBack: () => void }) {
-  const [d, setD] = useState<any>(null);
-  const [err, setErr] = useState('');
-  const [note, setNote] = useState('');
-  const [busy, setBusy] = useState(false);
-  const [msg, setMsg] = useState('');
-  const [done, setDone] = useState('');
-  const load = useCallback(async () => { try { const j = await api(`/api/metrics/watch-user?id=${encodeURIComponent(id)}&days=${days}`); setD(j); setNote(j.note || ''); setErr(''); } catch (e: any) { setErr(e.message || 'Could not load.'); } }, [api, id, days]);
-  useEffect(() => { load(); }, [load]);
-  const flag = async (on: boolean) => {
-    setBusy(true);
-    try { await api('/api/metrics/watch-flag', { method: 'POST', body: JSON.stringify({ id, flag: on, note }) }); await load(); } catch (e: any) { setErr(e.message || 'Could not save.'); }
-    setBusy(false);
-  };
-  const DONE: Record<string, string> = {
-    message: 'Message queued. They will see it as the reply to their next message, and it will show “Delivered” below once they do.',
-    strike: 'Strike added. The ladder moved up one step.',
-    timeout: 'Paused for 24 hours. They see the pause message the next time they try to chat.',
-    ban: 'Banned. They see the block message the next time they try to chat.',
-    forgive: 'Forgiven. Strikes cleared and any pause or ban lifted.',
-  };
-  const act = async (action: 'ban' | 'timeout' | 'forgive' | 'strike' | 'message') => {
-    if (action === 'message' && !msg.trim()) { setErr('Type a message first.'); return; }
-    if (action === 'ban' && !window.confirm('Ban this browser from the assistant until you forgive it?')) return;
-    setBusy(true); setErr(''); setDone('');
-    try {
-      await api('/api/metrics/watch-wall', { method: 'POST', body: JSON.stringify({ id, action, hours: 24, message: msg }) });
-      setDone(DONE[action]); if (action !== 'forgive') setMsg(''); await load();
-    } catch (e: any) { setErr(e.message || 'Could not save.'); }
-    setBusy(false);
-  };
-  const w = d?.wall;
-  const big = 'tap-box flex min-h-[64px] flex-col items-start justify-center rounded-xl px-4 py-2 text-left text-sm font-semibold disabled:opacity-50';
-  return (
-    <div className="space-y-4">
-      <button type="button" onClick={onBack} className="tap-box min-h-11 rounded-xl px-4 py-2 text-sm font-semibold underline">← Back to the list</button>
-      {err && <Notice tone="warn">{err}</Notice>}
-      {!d ? <Empty>Loading…</Empty> : (
-        <>
-          <div className="grid gap-3 sm:grid-cols-4">
-            <Kpi label="Questions" value={fmtInt(d.questions)} sub={`${d.active_days} active days, ${d.sessions} visits`} />
-            <Kpi label="Tokens used" value={fmtInt(d.tokens)} sub={d.avg_tokens ? `${fmtInt(d.avg_tokens)} per answer` : undefined} />
-            <Kpi label="First seen" value={when(d.first)} small sub={d.device || undefined} />
-            <Kpi label="Last seen" value={when(d.last)} small sub={d.last ? ago(d.last) : undefined} />
-          </div>
-
-          <Card title={`Moderate browser ${d.id}`} right={<WallPill w={w ?? { state: 'ok', strikes: 0 }} />}>
-            <label htmlFor="wall-msg" className="text-xs font-semibold">Message to this person <span className="ink-2 font-normal">(optional for strike, pause and ban; required to send)</span></label>
-            <textarea id="wall-msg" value={msg} maxLength={300} rows={2} onChange={(e) => setMsg(e.target.value)}
-              placeholder="Plain words, for example: This is a school project; please keep questions about Nueva."
-              className="surface-2 mt-1 w-full rounded-xl px-3 py-2 text-sm" />
-            <p className="ink-2 mt-1 text-right text-[11px]" aria-live="polite">{msg.length}/300</p>
-            <div className="mt-2 grid grid-cols-2 gap-3 lg:grid-cols-5">
-              <button type="button" disabled={busy || !msg.trim()} onClick={() => act('message')} className={`${big} bg-brand-900 text-white hover:bg-brand-700`}>Send message<span className="text-[11px] font-normal opacity-80">no strike</span></button>
-              <button type="button" disabled={busy} onClick={() => act('strike')} className={`${big} bg-amber-500/20 text-amber-900 hover:bg-amber-500/30`}>Add a strike<span className="text-[11px] font-normal">warn → pause → ban</span></button>
-              <button type="button" disabled={busy} onClick={() => act('timeout')} className={`${big} bg-orange-500/20 text-orange-900 hover:bg-orange-500/30`}>Pause 24 hours<span className="text-[11px] font-normal">chat held</span></button>
-              <button type="button" disabled={busy} onClick={() => act('ban')} className={`${big} bg-rose-600 text-white hover:bg-rose-700`}>Ban<span className="text-[11px] font-normal opacity-90">until you forgive</span></button>
-              <button type="button" disabled={busy} onClick={() => act('forgive')} className={`${big} bg-emerald-500/20 text-emerald-900 hover:bg-emerald-500/30`}>Forgive<span className="text-[11px] font-normal">clear strikes</span></button>
-            </div>
-            {done && <p className="mt-3 rounded-lg bg-emerald-500/10 px-3 py-2 text-sm text-emerald-900" role="status">✓ {done}</p>}
-            <dl className="mt-3 grid gap-x-6 gap-y-1 text-sm sm:grid-cols-2">
-              <div><dt className="ink-2 inline text-xs">Message: </dt><dd className="inline">{!w?.notice_at && !w?.custom ? 'none sent' : w?.notice_pending ? `Waiting since ${when(new Date((w.notice_at ?? 0) * 1000).toISOString())}, shown on their next message` : w?.delivered_at ? `Delivered ${when(new Date(w.delivered_at * 1000).toISOString())}` : 'Applies to their pause or ban'}</dd></div>
-              <div><dt className="ink-2 inline text-xs">Blocked attempts: </dt><dd className="inline">{w?.blocked_at ? `last tried ${when(new Date(w.blocked_at * 1000).toISOString())} (so they saw the message)` : 'none yet'}</dd></div>
-            </dl>
-          </Card>
-
-          <Card title="Your private note">
-            <div className="flex flex-wrap items-center gap-2">
-              <label className="sr-only" htmlFor="flag-note">Note</label>
-              <input id="flag-note" value={note} maxLength={200} onChange={(e) => setNote(e.target.value)} placeholder="Why is this one on the list?" className="surface-2 min-h-11 min-w-0 flex-1 rounded-xl px-3 py-2 text-sm" />
-              <button type="button" disabled={busy} onClick={() => flag(true)} className="tap-box min-h-11 rounded-xl bg-brand-900 px-4 py-2 text-sm font-semibold text-white hover:bg-brand-700 disabled:opacity-50">{d.flagged ? 'Update note' : 'Flag'}</button>
-              {d.flagged && <button type="button" disabled={busy} onClick={() => flag(false)} className="tap-box min-h-11 rounded-xl px-4 py-2 text-sm font-semibold underline">Unflag</button>}
-            </div>
-            {Object.keys(d.guard_hits).length > 0 && <p className="ink-2 mt-2 text-xs">Caught by the safety rules: {Object.entries(d.guard_hits).map(([k, n]) => `${k} ×${n}`).join(', ')}</p>}
-          </Card>
-
-          <Card title="Every question and the answer it got" help={d.note_privacy}>
-            {d.truncated && <p className="ink-2 mb-2 text-xs">Showing the most recent {d.log.length}.</p>}
-            {!d.log.length ? <Empty>No questions in this range.</Empty> : (
-              <ol className="space-y-3">
-                {[...d.log].reverse().map((r: any, i: number) => (
-                  <li key={i} className="border-t border-[var(--line)] pt-3 first:border-0 first:pt-0">
-                    <p className="ink-2 flex flex-wrap items-center gap-2 text-xs">{when(r.t)}{r.guard_label && <Pill tone="bad">{r.guard_label}</Pill>}{r.refused && <Pill tone="warn">refused</Pill>}{r.degraded && <Pill tone="warn">degraded</Pill>}
-                      <span>{r.route ?? ''}{r.model ? ` · ${r.model}` : ''}{r.tokens ? ` · ${fmtInt(r.tokens)} tokens` : ''}</span></p>
-                    <p className="wrap-any mt-1 text-sm"><strong>Q:</strong> {r.q}</p>
-                    <p className="ink-2 wrap-any mt-1 text-sm"><strong>A:</strong> {r.answer || '—'}</p>
-                  </li>
-                ))}
-              </ol>
-            )}
-          </Card>
-        </>
       )}
     </div>
   );

@@ -81,7 +81,7 @@ class Wall:
 
     # ------------------------------------------------------------------ internals
     def _rec(self, anon: str) -> dict:
-        return self._b.setdefault(anon, {"pts": [], "forgiven": 0.0, "until": 0.0, "ban": False, "ip": "", "last": None, "msg": "", "notice": "", "notice_at": 0.0, "delivered_at": 0.0, "blocked_at": 0.0})
+        return self._b.setdefault(anon, {"pts": [], "forgiven": 0.0, "until": 0.0, "ban": False, "ip": "", "last": None, "msg": "", "notice": "", "notice_at": 0.0, "delivered_at": 0.0, "blocked_at": 0.0, "trusted": False})
 
     def _total(self, r: dict, now: float) -> int:
         lo = max(now - DECAY_S, r["forgiven"])
@@ -115,6 +115,8 @@ class Wall:
         now = self._clock() if now is None else now
         with self._lock:
             r = self._b.get(anon)
+            if r and r.get("trusted"):
+                return {"state": "ok", "until": None, "strikes": self._total(r, now), "message": "", "trusted": True}
             if r and r["ban"]:
                 return {"state": "ban", "until": None, "strikes": self._total(r, now), "message": r["msg"] or BAN_TEXT}
             if r and r["until"] > now:
@@ -135,6 +137,8 @@ class Wall:
         with self._lock:
             r = self._rec(anon)
             r["ip"] = iph or r["ip"]
+            if r.get("trusted"):
+                return {"action": "none", "points": 0, "total": 0, "until": None, "message": "", "repeat": False, "event": None}
             last = r["last"]
             if last and last["q"] == _norm(query) and now - last["t"] < SAME_STRIKE_S:
                 return {**last["out"], "repeat": True, "event": None}
@@ -192,10 +196,17 @@ class Wall:
             r["notice"], r["notice_at"], r["delivered_at"] = message, now, 0.0
         return {"target": anon, "action": "message", "msg": message, "t": now}
 
-    def note_blocked(self, anon: str, now: float | None = None) -> None:
-        """The browser tried to chat while paused or banned (so it saw the message)."""
+    def note_blocked(self, anon: str, now: float | None = None, iph: str = "") -> None:
+        """The browser tried to chat while paused or banned (so it saw the message). The address is remembered so an address-level pause can be lifted by hand."""
         with self._lock:
-            self._rec(anon)["blocked_at"] = self._clock() if now is None else now
+            r = self._rec(anon)
+            r["blocked_at"] = self._clock() if now is None else now
+            r["ip"] = iph or r["ip"]
+
+    def is_trusted(self, anon: str) -> bool:
+        with self._lock:
+            r = self._b.get(anon)
+            return bool(r and r.get("trusted"))
 
     def manual(self, anon: str, action: str, seconds: float = 0, iph: str = "", message: str = "", now: float | None = None) -> dict:
         """Owner action: ban | timeout | forgive. `message` (<= 300 characters) replaces the standard wording while it lasts. -> the event to persist."""
@@ -208,6 +219,14 @@ class Wall:
                 r["forgiven"], r["until"], r["ban"], r["last"], r["msg"], r["notice"] = now, 0.0, False, None, "", ""
                 for lst in self._sanctions.values():
                     lst[:] = [(t, a) for t, a in lst if a != anon]
+            elif action in ("lift", "trust", "untrust", "unstrike"):
+                if action == "unstrike" and r["pts"]:
+                    r["pts"].pop()                               # undo the latest strike (a mistake); the pause or ban it caused goes with it
+                if action != "untrust":
+                    r["until"], r["ban"], r["msg"], r["last"] = 0.0, False, "", None
+                    self._clear_address(anon, r["ip"])
+                if action in ("trust", "untrust"):
+                    r["trusted"] = action == "trust"
             elif action == "ban":
                 r["ban"], r["msg"] = True, message
                 if r["ip"]:
@@ -221,6 +240,13 @@ class Wall:
                 raise ValueError(action)
             return {"target": anon, "ip": r["ip"], "action": action, "seconds": seconds, "msg": message, "t": now}
 
+    def _clear_address(self, anon: str, iph: str) -> None:
+        """Lifting a pause by hand also clears what the address layer counted for this browser and for its address (caller holds the lock)."""
+        for lst in self._sanctions.values():
+            lst[:] = [(t, a) for t, a in lst if a != anon]
+        if iph:
+            self._sanctions.pop(iph, None)
+
     def snapshot(self, now: float | None = None) -> dict:
         """{short_id: {strikes, state, until, last_cat, last_at}} for every browser with any record (for the watch list)."""
         now = self._clock() if now is None else now
@@ -229,10 +255,17 @@ class Wall:
             for a, r in self._b.items():
                 tot = self._total(r, now)
                 state = "ban" if r["ban"] else "timeout" if r["until"] > now else "ok"
-                if not tot and state == "ok" and not r["notice"] and not r["delivered_at"] and not r["blocked_at"]:
+                until, via_ip = (r["until"] if state == "timeout" else None), False
+                if state == "ok" and r["ip"] and not r.get("trusted"):
+                    u = self._ip_pause_until(r["ip"], now)
+                    if u > now:
+                        state, until, via_ip = "timeout", u, True            # held only because other browsers on its address were sanctioned
+                if r.get("trusted"):
+                    state, until, via_ip = "ok", None, False
+                if not tot and state == "ok" and not r["notice"] and not r["delivered_at"] and not r["blocked_at"] and not r.get("trusted"):
                     continue
                 last = r["pts"][-1] if r["pts"] else None
-                out[short_id(a)] = {"strikes": tot, "state": state, "until": r["until"] if state == "timeout" else None, "last_cat": last[2] if last else None, "last_at": last[0] if last else None,
+                out[short_id(a)] = {"strikes": tot, "state": state, "until": until, "via_address": via_ip, "trusted": bool(r.get("trusted")), "last_cat": last[2] if last else None, "last_at": last[0] if last else None,
                             "custom": bool(r["msg"] or r["notice"]), "notice_pending": bool(r["notice"]), "notice_at": r["notice_at"] or None,
                             "delivered_at": r["delivered_at"] or None, "blocked_at": r["blocked_at"] or None}
             return out
@@ -295,6 +328,17 @@ class Wall:
                         rec["forgiven"], rec["until"], rec["ban"], rec["msg"], rec["notice"] = t, 0.0, False, "", ""
                         for lst in self._sanctions.values():
                             lst[:] = [(tt, aa) for tt, aa in lst if aa != a]
+                elif act in ("lift", "trust", "untrust", "unstrike"):
+                    with self._lock:
+                        rec = self._rec(a)
+                        rec["ip"] = p.get("ip") or rec["ip"]
+                        if act == "unstrike" and rec["pts"]:
+                            rec["pts"].pop()
+                        if act != "untrust":
+                            rec["until"], rec["ban"], rec["msg"], rec["last"] = 0.0, False, "", None
+                            self._clear_address(a, rec["ip"])
+                        if act in ("trust", "untrust"):
+                            rec["trusted"] = act == "trust"
                 elif act in ("ban", "timeout"):
                     with self._lock:
                         rec = self._rec(a)

@@ -89,7 +89,7 @@ export function Hub(ctx: Ctx) {
                   <div className="min-w-0 text-sm">
                     <Pill tone={b.level === 'high' ? 'bad' : b.level === 'watch' ? 'warn' : 'info'}>{b.level}</Pill>{' '}
                     {b.wall && b.wall.state !== 'ok' && <Pill tone={b.wall.state === 'ban' ? 'bad' : 'warn'}>{b.wall.state === 'ban' ? 'banned' : 'paused'}</Pill>}{' '}
-                    <span className="ink-2 text-xs">{fmtInt(b.questions)} questions · {fmtInt(b.tokens)} tokens · score {b.score}</span>
+                    {b.name && <strong className="text-sm">{b.name} </strong>}<span className="ink-2 text-xs">{fmtInt(b.questions)} questions · {fmtInt(b.tokens)} tokens · score {b.score}</span>
                   </div>
                   {go && <button type="button" onClick={() => { try { sessionStorage.setItem(OPEN_KEY, b.id); } catch {} go('watch'); }} className="tap-box min-h-11 rounded-xl bg-brand-900 px-4 py-2 text-sm font-semibold text-white hover:bg-brand-700">View history →</button>}
                 </li>

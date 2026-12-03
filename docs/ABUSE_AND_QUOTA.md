@@ -43,10 +43,27 @@ Points decay after 30 days (`DECAY_S`). The same request repeated within 60 s co
 **Address layer:** a fresh browser on an address that already has an active pause/ban starts with one probation point. An address is paused for 24 h only
 when 3 distinct browsers on it were sanctioned within 24 h (shared school Wi-Fi: one bad actor does not lock the building).
 
-## Owner actions (Insights > Watch list > a browser)
-`POST /api/metrics/watch/wall` (needs `METRICS_TOKEN`): `message` (no strike), `strike` (one ladder step, optional custom text), `timeout` (hours),
-`ban`, `forgive` (clears strikes, pause, ban and any pending message). Custom text is capped at 300 characters. A warning or message is shown once, on
-the browser's next chat message; the Watch list shows "waiting" until it is delivered and "last seen" if a blocked browser keeps trying.
+## Owner actions (Insights > Users, or Watch list > a browser)
+The **Users** tab lists every browser that asked something in the range (not only suspicious ones): search by name, note, id or last question; filter
+by paused/banned, needs a look, named, flagged, trusted, active in the last hour; sort by last seen, questions, tokens, strikes or watch score. A paused
+browser has an **Unpause** button right in the list. Names are owner-only labels (stored in the `admin_flag` event, latest wins) and also show on the
+Watch list and Overview.
+
+`POST /api/metrics/watch/wall` (needs `METRICS_TOKEN`), actions:
+| Action | Effect |
+|---|---|
+| `message` | queue a message with no strike; shown once as the reply to the browser's next message |
+| `strike` | one ladder step (warn, pause, ban), optional custom text |
+| `unstrike` | undo the latest strike and lift the pause or ban it caused |
+| `timeout` | pause for `minutes` (15 min to 90 days; the UI offers 15 min, 1 h, 6 h, 24 h, 7 d, 30 d) |
+| `ban` | block until lifted |
+| `lift` | unpause or unban now; strikes are kept, so the next attack climbs from where it was. Also clears the address-layer pause for that browser's address |
+| `forgive` | clear all strikes, pause, ban and any pending message |
+| `trust` / `untrust` | a trusted browser is never struck, paused, banned or held by reserved capacity (for the owner's own devices and known testers) |
+
+Custom text is capped at 300 characters. The Watch list shows "waiting" until a message is delivered and "last seen" if a blocked browser keeps trying.
+A browser held only because other browsers on its network address were sanctioned is shown as paused "because of its network address"; Lift releases it.
+The detail page keeps a timeline of everything the wall and the owner did to the browser, newest first, with the question that earned each strike.
 
 ## State and persistence
 State is **event-sourced** in `analytics_events` under the system id: `wall_strike`, `wall_manual` (ban, timeout, forgive, message, ack), `wall_blocked`.

@@ -58,7 +58,7 @@ def flag_state(rows, memory: dict | None = None) -> dict:
     for r in sorted((x for x in rows if x.get("event") == "admin_flag"), key=lambda x: str(x.get("ts"))):
         p = r.get("props") or {}
         if p.get("target"):
-            out[p["target"]] = {"flag": bool(p.get("flag")), "note": str(p.get("note") or "")[:200], "at": str(r.get("ts"))}
+            out[p["target"]] = {"flag": bool(p.get("flag")), "note": str(p.get("note") or "")[:200], "name": str(p.get("name") or "")[:60], "at": str(r.get("ts"))}
     for a, v in (memory or {}).items():
         if a not in out or str(v.get("at", "")) >= out[a]["at"]:
             out[a] = v
@@ -78,15 +78,16 @@ def _chats(rows):
         yield r
 
 
-def build(rows, now: datetime, days: int, profiles=None, overrides=None, flags: dict | None = None) -> dict:
-    """The watch list for the last `days` days (0 = everything loaded)."""
+def build(rows, now: datetime, days: int, profiles=None, overrides=None, flags: dict | None = None, everyone: bool = False) -> dict:
+    """The watch list for the last `days` days (0 = everything loaded). everyone=True lists every browser that asked something (the Users tab), not
+    only those that score or are flagged; each row then also carries the last question and the owner's name."""
     now = now.astimezone(UTC)
     lo = now - timedelta(days=days) if days else None
     prof = {x["anon_id"]: x for x in (profiles or [])}
     ov = overrides or {}
     flagged = flag_state(rows, flags)
     per = defaultdict(lambda: {"n": 0, "tokens": 0, "times": [], "guard": Counter(), "refused": 0, "long": 0, "queries": Counter(), "first": None, "last": None,
-                               "days": set(), "samples": [], "rate_limited": 0})
+                               "days": set(), "samples": [], "rate_limited": 0, "last_q": ""})
     total_tokens = 0
     for r in _chats(rows):
         t = _ts(r)
@@ -104,6 +105,7 @@ def build(rows, now: datetime, days: int, profiles=None, overrides=None, flags: 
         b["times"].append(t)
         b["first"] = b["first"] or t
         b["last"] = t
+        b["last_q"] = (p.get("query") or "")
         b["days"].add(t.date().isoformat())
         q = (p.get("query") or "")
         cat = guard_category(q)
@@ -132,20 +134,23 @@ def build(rows, now: datetime, days: int, profiles=None, overrides=None, flags: 
             + min(5, b["rate_limited"]) + (3 if share >= 0.25 and b["n"] >= 5 else 0)
         f = flagged.get(a, {})
         manual = bool(f.get("flag"))
-        if score < WATCH_AT and not manual:
+        named = bool(f.get("name"))
+        if score < WATCH_AT and not manual and not named and not everyone:
             continue
         pr = prof.get(a, {})
         au, _src = A.classify_anon(a, set(pr.get("uas") or []), set(pr.get("auds") or []), (ov.get(a) or {}).get("audience"))
-        out.append({"id": short_id(a), "score": score, "level": "high" if score >= HIGH_AT else "watch" if score >= WATCH_AT else "flagged", "flagged": manual,
-                    "note": f.get("note", ""), "questions": b["n"], "tokens": b["tokens"], "signals": signals, "audience": au, "first": b["first"].isoformat() if b["first"] else None,
+        out.append({"id": short_id(a), "score": score, "level": "high" if score >= HIGH_AT else "watch" if score >= WATCH_AT else "flagged" if manual else "normal", "flagged": manual,
+                    "note": f.get("note", ""), "name": f.get("name", ""), "last_q": (b["last_q"] or "")[:140], "questions": b["n"], "tokens": b["tokens"], "signals": signals, "audience": au, "first": b["first"].isoformat() if b["first"] else None,
                     "last": b["last"].isoformat() if b["last"] else None, "active_days": len(b["days"]), "samples": b["samples"]})
-    for a, f in flagged.items():                  # a flagged browser with no activity in this window still shows (it was flagged for a reason)
-        if f.get("flag") and a not in per and not any(x["id"] == short_id(a) for x in out):
-            out.append({"id": short_id(a), "score": 0, "level": "flagged", "flagged": True, "note": f.get("note", ""), "questions": 0, "tokens": 0,
+    for a, f in flagged.items():                  # a flagged or named browser with no activity in this window still shows (it was marked for a reason)
+        if (f.get("flag") or f.get("name")) and a not in per and not any(x["id"] == short_id(a) for x in out):
+            out.append({"id": short_id(a), "score": 0, "level": "flagged" if f.get("flag") else "normal", "flagged": bool(f.get("flag")), "note": f.get("note", ""), "name": f.get("name", ""), "last_q": "", "questions": 0, "tokens": 0,
                         "signals": {"guard": {}, "refused_other": 0, "burst": False, "long_queries": 0, "repeated_questions": 0, "rate_limited": 0, "token_share": 0.0},
                         "audience": "user", "first": None, "last": None, "active_days": 0, "samples": []})
     out.sort(key=lambda x: (-int(x["flagged"]), -x["score"], -x["tokens"]))
-    return {"browsers": out[:MAX_ROWS], "total_tokens": total_tokens, "considered": len(per), "days": days,
+    if everyone:
+        out.sort(key=lambda x: x["last"] or "", reverse=True)
+    return {"browsers": out[:(500 if everyone else MAX_ROWS)], "total_tokens": total_tokens, "considered": len(per), "days": days,
             "thresholds": {"watch": WATCH_AT, "high": HIGH_AT, "burst": f"{BURST_N} questions in {BURST_MIN} minutes", "long_query_chars": LONG_QUERY},
             "labels": LABEL,
             "note": "The score only ranks what to look at; it never blocks anyone. Guard categories come from re-checking each stored question with the same "
@@ -158,6 +163,32 @@ def resolve(rows, sid: str) -> str | None:
         if short_id(a) == sid:
             return a
     return None
+
+
+def timeline(rows, anon_id: str, limit: int = 100) -> list:
+    """What the wall and the owner did to one browser, newest first: strikes (with the question that earned them), pauses, bans, messages, lifts, blocked attempts."""
+    out = []
+    for r in rows:
+        if r.get("event") not in ("wall_strike", "wall_manual", "wall_blocked", "admin_flag"):
+            continue
+        p = r.get("props") or {}
+        if p.get("target") != anon_id:
+            continue
+        t = _ts(r).isoformat()
+        if r["event"] == "wall_strike":
+            out.append({"t": t, "kind": "strike", "by": "you" if p.get("cat") == "manual" else "wall", "cat": p.get("cat"), "action": p.get("action"), "q": (p.get("q") or "")[:200] if p.get("cat") != "manual" else "",
+                        "msg": p.get("msg") or "", "until": p.get("until")})
+        elif r["event"] == "wall_blocked":
+            out.append({"t": t, "kind": "blocked", "by": "wall", "action": p.get("state")})
+        elif r["event"] == "admin_flag":
+            out.append({"t": t, "kind": "note", "by": "you", "action": "flagged" if p.get("flag") else "unflagged", "msg": p.get("note") or "", "name": p.get("name") or ""})
+        else:
+            if p.get("action") == "ack":
+                out.append({"t": t, "kind": "delivered", "by": "wall", "action": "ack"})
+            else:
+                out.append({"t": t, "kind": "manual", "by": "you", "action": p.get("action"), "msg": p.get("msg") or "", "seconds": p.get("seconds")})
+    out.sort(key=lambda x: x["t"], reverse=True)
+    return out[:limit]
 
 
 def detail(rows, anon_id: str, profile: dict | None = None, flags: dict | None = None, limit: int = 300) -> dict:
@@ -180,7 +211,7 @@ def detail(rows, anon_id: str, profile: dict | None = None, flags: dict | None =
     qa.sort(key=lambda x: x["t"])
     f = flag_state(rows, flags).get(anon_id, {})
     tok = sum(x["tokens"] for x in qa)
-    return {"id": short_id(anon_id), "flagged": bool(f.get("flag")), "note": f.get("note", ""), "questions": len(qa), "tokens": tok, "events": events,
+    return {"id": short_id(anon_id), "flagged": bool(f.get("flag")), "note": f.get("note", ""), "name": f.get("name", ""), "timeline": timeline(rows, anon_id), "questions": len(qa), "tokens": tok, "events": events,
             "active_days": len(days), "sessions": len(sessions), "first": first.isoformat() if first else None, "last": last.isoformat() if last else None,
             "device": (profile or {}).get("device"), "guard_hits": dict(Counter(x["guard"] for x in qa if x["guard"])),
             "avg_tokens": round(tok / len(qa)) if qa else None, "log": qa[-limit:], "truncated": len(qa) > limit,
