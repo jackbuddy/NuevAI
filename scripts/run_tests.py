@@ -21,6 +21,7 @@ UNIT = [
     "test_units_core.py",          # cache, qnorm, sanitize, analytics ingestion/trim, freshness, grade helpers
     "test_grounding.py",           # phone numbers, emails and [placeholders] in an answer must come from the retrieved context
     "test_groq_usage.py",          # Groq free-plan tracking: header/429 parsing, rolling 24h picture
+    "test_token_breakdown.py",    # per-question token breakdown (prompt split, reasoning, wasted retries)
     "test_watch.py",               # watch list scoring and per-browser drill-down
     "test_strikes.py",             # browser wall (strikes, pauses, bans), attack classification, reserved capacity
     "test_format_lint.py",         # the answer-style linter, rule by rule and at its boundaries

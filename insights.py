@@ -519,6 +519,7 @@ def build(rows, now: datetime, days: int, selector: str = "users", profiles=None
 
     # ---- system & models --------------------------------------------------------
     system = system_section(events, ew, chats_w, show, bucket_keys, bucket_labels, bkey, now, hourly)
+    token_bd = token_breakdown(ew)
     groq = groq_usage.section(events, now)           # rolling 24 h per model; every audience counts (tests and warm-ups spend the same free quota)
 
     # ---- recent -----------------------------------------------------------------
@@ -540,7 +541,7 @@ def build(rows, now: datetime, days: int, selector: str = "users", profiles=None
             "first_event": events[0].t.isoformat() if events else None, "last_event": events[-1].t.isoformat() if events else None}
     return {"meta": meta, "health": health or {}, "kpis": {"cur": cur, "prev": prev}, "series": series, "adoption": adoption, "funnel": funnel,
             "first_time": first_time, "sources": sources, "no_interaction": no_interaction, "cohorts": cohorts, "retention": overall, "usage": usage, "today": today_tl, "engagement": engagement,
-            "content": content, "quality": quality, "system": system, "groq": groq, "recent": recent, "audiences": audiences, "notes": notes, "diagnostics": diagnostics,
+            "content": content, "quality": quality, "system": system, "groq": groq, "token_breakdown": token_bd, "recent": recent, "audiences": audiences, "notes": notes, "diagnostics": diagnostics,
             "top_questions": [[q["key"], q["n"]] for q in top_questions]}
 
 
@@ -844,6 +845,54 @@ def system_section(events, ew, chats_w, show, bucket_keys, bucket_labels, bkey, 
             "dependency_errors": {"by_dep": dict(dep), "by_bucket": [{"k": k, "label": l, "n": dep_day[k]} for k, l in zip(bucket_keys, bucket_labels)]},
             "rate_limited": dict(rl), "boots": boots[-20:], "client_errors": [[k, v] for k, v in cerr.most_common(10)], "vitals": vitals,
             "tokens": tokens, "old_rate_limit_degraded": old_429}
+
+
+TB_LABELS = {"sys": "Instructions (persona and rules)", "note": "Date, grade, follow-up and interpretation notes", "ctx": "Retrieved school information (context)",
+             "hist": "Earlier messages in the conversation", "q": "The question itself"}
+
+
+def token_breakdown(events) -> dict:
+    """Where Groq tokens go per answered question, for the events in the window (every audience: they spend the same quota). Only answers that
+    carry `tb` (the prompt split) and real provider counts. Embedding is not Groq: it runs in a Supabase Edge Function and costs no Groq tokens."""
+    rows = [e for e in events if e.name == "chat_answered" and e.p.get("pt") is not None and e.p.get("model") and e.p.get("tok_src") == "api"]
+    n = len(rows)
+    out = {"answers": n, "parts": [], "completion": None, "wasted": None, "top": [], "by_model": [], "by_route": [], "embedding": {
+        "groq_tokens": 0, "note": "Questions are embedded by a Supabase Edge Function (gte-small), not Groq: 0 Groq tokens. Cached answers, lunch, calendar and canned replies use no Groq tokens at all."}}
+    if not n:
+        return out
+    tb_rows = [e for e in rows if isinstance(e.p.get("tb"), dict)]
+    parts = []
+    for k, label in TB_LABELS.items():
+        tot = sum(int(e.p["tb"].get(k) or 0) for e in tb_rows)
+        parts.append({"key": k, "label": label, "avg": round(tot / len(tb_rows)) if tb_rows else None, "total": tot})
+    avg_pt = round(sum(e.p["pt"] for e in rows) / n)
+    ct_tot = sum(e.p.get("ct") or 0 for e in rows)
+    rt_tot = sum(e.p.get("rt") or 0 for e in rows)
+    wt_tot = sum(e.p.get("wt") or 0 for e in rows)
+    ctx_share = ratio(sum(int(e.p["tb"].get("ctx") or 0) for e in tb_rows), sum(e.p["pt"] for e in tb_rows)) if tb_rows else None
+    out["parts"] = parts
+    out["split_answers"] = len(tb_rows)
+    out["avg_prompt"] = avg_pt
+    out["completion"] = {"avg": round(ct_tot / n), "reasoning_avg": round(rt_tot / n) if rt_tot else None, "reasoning_known": sum(1 for e in rows if e.p.get("rt")),
+                         "visible_avg": round((ct_tot - rt_tot) / n) if rt_tot else None}
+    out["avg_total"] = round((sum(e.p["pt"] for e in rows) + ct_tot) / n)
+    out["context_share"] = ctx_share
+    out["cached_prompt_avg"] = round(sum(e.p.get("cpt") or 0 for e in rows) / n) if any(e.p.get("cpt") for e in rows) else None
+    out["wasted"] = {"tokens": wt_tot, "answers": sum(1 for e in rows if e.p.get("wt")), "share": ratio(wt_tot, sum(e.p["pt"] + (e.p.get("ct") or 0) for e in rows) + wt_tot)}
+    bm, br = defaultdict(lambda: [0, 0, 0]), defaultdict(lambda: [0, 0, 0])
+    for e in rows:
+        for d, k in ((bm, e.p["model"]), (br, e.p.get("route") or "?")):
+            d[k][0] += 1
+            d[k][1] += e.p["pt"]
+            d[k][2] += e.p.get("ct") or 0
+    out["by_model"] = [{"model": k, "answers": v[0], "avg_prompt": round(v[1] / v[0]), "avg_completion": round(v[2] / v[0])} for k, v in sorted(bm.items(), key=lambda x: -x[1][0])]
+    out["by_route"] = [{"route": k, "answers": v[0], "avg_prompt": round(v[1] / v[0]), "avg_completion": round(v[2] / v[0])} for k, v in sorted(br.items(), key=lambda x: -x[1][0])]
+    top = sorted(rows, key=lambda e: -(e.p["pt"] + (e.p.get("ct") or 0) + (e.p.get("wt") or 0)))[:15]
+    out["top"] = [{"t": e.t.isoformat(), "q": (e.p.get("query") or "")[:140], "model": e.p["model"], "route": e.p.get("route"), "prompt": e.p["pt"], "completion": e.p.get("ct") or 0,
+                   "reasoning": e.p.get("rt"), "wasted": e.p.get("wt"), "tb": e.p.get("tb"), "chunks": len(e.p.get("chunks") or [])} for e in top]
+    out["note"] = ("Real provider counts only (estimated rows are left out). The prompt split is measured in characters and scaled to the provider's prompt total, so the parts "
+                   "add up exactly but each is an estimate. Answers logged before this was added have no split. Wasted = replies that came back empty and were retried.")
+    return out
 
 
 def token_section(events, now: datetime) -> dict:

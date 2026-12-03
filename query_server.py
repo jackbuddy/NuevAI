@@ -584,6 +584,9 @@ def _prepare(req: QueryRequest, trace: Trace | None = None):
     msgs = [{"role": "system", "content": system}]
     msgs += [{"role": t.role if t.role in ("user", "assistant") else "user", "content": t.content[:700]} for t in req.history[-4:]]
     msgs.append({"role": "user", "content": req.query})
+    if trace is not None:        # where the prompt tokens go (Insights > Groq limit > token breakdown): persona, date and notes, retrieved context, history, question
+        hist = sum(len(m["content"]) for m in msgs[1:-1])
+        trace.parts = {"sys": len(SYSTEM_PERSONA), "note": max(0, len(system) - len(SYSTEM_PERSONA) - len(context)), "ctx": len(context), "hist": hist, "q": len(req.query)}
     return msgs, sources, result, now
 
 
@@ -770,6 +773,7 @@ def _generate(msgs, model: str, trace: Trace | None = None) -> tuple[str, str, o
         return answer, used, completion
     if trace is not None:
         trace.attempt(used, "empty", None, "empty")
+        trace.add_waste(completion)
     print(f"LLM {used} returned an empty answer; retrying", flush=True)
     for m, boost in ((used, True), *[(x, False) for x in FALLBACK_MODELS if x != used]):
         try:
@@ -781,6 +785,7 @@ def _generate(msgs, model: str, trace: Trace | None = None) -> tuple[str, str, o
             return answer, used2, completion
         if trace is not None:
             trace.attempt(used2, "empty", None, "empty")
+            trace.add_waste(completion)
     return "", used, completion
 
 
@@ -894,7 +899,7 @@ def _flags(req: QueryRequest, request: Request | None) -> dict:
 def _track(req: QueryRequest, request: Request | None, props: dict, trace: Trace | None = None):
     try:
         if trace is not None and trace.model and trace.usage:
-            quota_ledger.note(_who(req, request)[0], trace.model, int(trace.usage.get("pt") or 0) + int(trace.usage.get("ct") or 0))
+            quota_ledger.note(_who(req, request)[0], trace.model, int(trace.usage.get("pt") or 0) + int(trace.usage.get("ct") or 0) + trace.wasted_pt + trace.wasted_ct)
     except Exception:
         pass
     try:
@@ -1350,6 +1355,11 @@ def _stream_inner(req: QueryRequest, request: Request, trace: Trace):
             try:
                 answer, model, _c = _generate(msgs, model, trace=trace)
                 trace.model = model
+                if trace.usage:                    # the first (empty) stream was charged: that is waste; the retry's numbers are the answer's
+                    trace.wasted_pt += trace.usage["pt"]
+                    trace.wasted_ct += trace.usage["ct"]
+                trace.usage = None
+                trace.usage_from(_c, msgs, answer)
             except HTTPException:
                 answer = ""
             if not answer:

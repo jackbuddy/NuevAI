@@ -108,6 +108,10 @@ class Trace:
         self.cold = False
         self.dep_errors: list[dict] = []
         self.topic_hint: str | None = None
+        self.parts: dict | None = None       # characters per prompt part (sys, note, ctx, hist, q): scaled to the real prompt tokens in props() as `tb`
+        self.rt = 0                          # reasoning tokens inside the completion (when the provider reports them)
+        self.cached_pt = 0                   # prompt tokens served from the provider's prompt cache (when reported)
+        self.wasted_pt = self.wasted_ct = 0  # tokens spent by completions we threw away (an empty reply that was retried)
         self.hold: str | None = None         # 'browser_cap' | 'reserved': the model may not be called for this visitor (quota.py); the answer degrades to retrieved text
 
     def attempt(self, model: str, outcome: str, status: int | None = None, kind: str | None = None, ms: int = 0, retry_after: float = 0.0, **extra):
@@ -133,12 +137,27 @@ class Trace:
         except Exception:
             pass
 
+    def add_waste(self, completion):
+        """A completion that came back empty is retried, but the provider already charged for it: count it so it shows up as waste."""
+        try:
+            u = getattr(completion, "usage", None)
+            if u is not None:
+                self.wasted_pt += int(getattr(u, "prompt_tokens", 0) or 0)
+                self.wasted_ct += int(getattr(u, "completion_tokens", 0) or 0)
+        except Exception:
+            pass
+
     def usage_from(self, obj, msgs=None, text: str = ""):
         """Real usage when the provider returned it (completion.usage, or x_groq.usage on the last stream chunk); else a labelled estimate."""
         try:
             u = getattr(obj, "usage", None) or getattr(getattr(obj, "x_groq", None), "usage", None)
             if u is not None and getattr(u, "total_tokens", None) is not None:
                 self.set_usage(getattr(u, "prompt_tokens", 0), getattr(u, "completion_tokens", 0), "api")
+                try:
+                    self.rt = int(getattr(getattr(u, "completion_tokens_details", None), "reasoning_tokens", 0) or 0)
+                    self.cached_pt = int(getattr(getattr(u, "prompt_tokens_details", None), "cached_tokens", 0) or 0)
+                except Exception:
+                    pass
                 return
         except Exception:
             pass
@@ -165,6 +184,17 @@ class Trace:
                 p["waited_ms"] = self.waited_ms
             if self.usage:
                 p.update(pt=self.usage["pt"], ct=self.usage["ct"], tok_src=self.usage["src"])
+                if self.parts:
+                    est = {k: v / 3.6 for k, v in self.parts.items()}
+                    tot = sum(est.values()) or 1.0
+                    k = self.usage["pt"] / tot if self.usage["src"] == "api" else 1.0        # chars -> tokens, scaled so the parts add up to the provider's number
+                    p["tb"] = {key: round(v * k) for key, v in est.items()}
+                if self.rt:
+                    p["rt"] = self.rt
+                if self.cached_pt:
+                    p["cpt"] = self.cached_pt
+            if self.wasted_pt or self.wasted_ct:
+                p["wt"] = self.wasted_pt + self.wasted_ct
             p.update(inflight=self.inflight, cold=self.cold, up_s=round(time.time() - BOOT_TS))
             r = rss_mb()
             if r is not None:

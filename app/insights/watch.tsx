@@ -1,7 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
-import { Bars, Card, Empty, fmtInt, fmtPct, Kpi, Meter, Notice, pac, Pill, SimpleTable, ago } from './ui';
+import { Bars, Card, Empty, fmtInt, fmtPct, HBars, Kpi, Meter, Notice, pac, Pill, SimpleTable, ago } from './ui';
 import type { Ctx } from './sections';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -10,6 +10,41 @@ import type { Ctx } from './sections';
 const mins = (s?: number | null) => (s == null ? '—' : s < 90 ? `${Math.round(s)}s` : s < 5400 ? `${Math.round(s / 60)}m` : `${(s / 3600).toFixed(1)}h`);
 const when = (iso?: string | null) => (iso ? pac(iso, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : '—');
 const TONE: Record<string, 'good' | 'warn' | 'bad'> = { ok: 'good', warning: 'warn', fallback: 'warn', degraded: 'bad' };
+
+function TokenBreakdown({ tb }: { tb: any }) {
+  if (!tb || !tb.answers) return <Card title="Where the tokens go, per question"><Empty>No answers with provider token counts in this range yet. New answers record the split; older ones cannot be broken down.</Empty></Card>;
+  const parts: any[] = (tb.parts || []).filter((x: any) => x.avg != null);
+  const comp = tb.completion;
+  const rows = [
+    ...parts.map((x) => ({ label: x.label, value: x.avg, right: `${fmtInt(x.avg)} tokens`, sub: undefined as string | undefined })),
+    ...(comp ? [comp.reasoning_avg != null
+      ? { label: 'Model thinking (reasoning, hidden)', value: comp.reasoning_avg, right: `${fmtInt(comp.reasoning_avg)} tokens`, sub: undefined }
+      : { label: 'Answer written (includes any hidden thinking)', value: comp.avg, right: `${fmtInt(comp.avg)} tokens`, sub: undefined }] : []),
+    ...(comp && comp.visible_avg != null ? [{ label: 'Answer text the visitor sees', value: comp.visible_avg, right: `${fmtInt(comp.visible_avg)} tokens`, sub: undefined }] : []),
+    ...(tb.wasted && tb.wasted.tokens ? [{ label: 'Wasted on empty replies that were retried (averaged over all answers)', value: Math.round(tb.wasted.tokens / tb.answers), right: `${fmtInt(Math.round(tb.wasted.tokens / tb.answers))} tokens`, sub: undefined }] : []),
+  ];
+  return (
+    <Card title="Where the tokens go, per question" help="Averages over every answer in the selected range that called the model (cached answers, lunch, calendar and canned replies cost no Groq tokens). The prompt is what we send; the completion is what Groq writes back. Both count against the limit.">
+      <div className="mb-3 grid gap-3 sm:grid-cols-4">
+        <Kpi label="Average per answered question" value={fmtInt(tb.avg_total)} sub={`${fmtInt(tb.answers)} answers measured`} />
+        <Kpi label="Sent to the model (prompt)" value={fmtInt(tb.avg_prompt)} sub={tb.context_share != null ? `${fmtPct(tb.context_share)} is retrieved school info` : undefined} />
+        <Kpi label="Written back (completion)" value={fmtInt(comp?.avg)} sub={comp?.reasoning_avg != null ? `${fmtInt(comp.reasoning_avg)} is hidden thinking` : 'thinking not reported'} />
+        <Kpi label="Wasted on retries" value={tb.wasted ? fmtInt(tb.wasted.tokens) : '0'} sub={tb.wasted && tb.wasted.answers ? `${tb.wasted.answers} answers, ${fmtPct(tb.wasted.share, 1)} of all tokens` : 'none in this range'} />
+      </div>
+      <HBars rows={rows} empty="The prompt split is only recorded for answers made after this feature shipped." />
+      <p className="ink-2 mt-2 text-xs">{tb.embedding?.note}</p>
+      {tb.by_route?.length > 0 && (
+        <div className="mt-4"><SimpleTable caption="By route and model" head={['Group', 'Answers', 'Avg prompt', 'Avg written']}
+          rows={[...tb.by_model.map((x: any) => [x.model, fmtInt(x.answers), fmtInt(x.avg_prompt), fmtInt(x.avg_completion)]), ...tb.by_route.map((x: any) => [`route: ${x.route}`, fmtInt(x.answers), fmtInt(x.avg_prompt), fmtInt(x.avg_completion)])]} /></div>
+      )}
+      <div className="mt-4">
+        <SimpleTable caption="Most expensive questions in this range" empty="None." head={['When', 'Question', 'Total', 'Prompt', 'Context', 'Written', 'Thinking', 'Wasted']}
+          rows={(tb.top || []).map((x: any) => [when(x.t), <span key="q" className="wrap-any">{x.q || '—'}</span>, fmtInt(x.prompt + x.completion + (x.wasted || 0)), fmtInt(x.prompt), x.tb ? `${fmtInt(x.tb.ctx)}${x.chunks ? ` (${x.chunks} docs)` : ''}` : '—', fmtInt(x.completion), x.reasoning ? fmtInt(x.reasoning) : '—', x.wasted ? fmtInt(x.wasted) : '—'])} />
+      </div>
+      <p className="ink-2 mt-2 text-xs">{tb.note}</p>
+    </Card>
+  );
+}
 
 export function GroqLimit({ m, api, reload }: Ctx) {
   const g = m.groq;
@@ -50,6 +85,7 @@ export function GroqLimit({ m, api, reload }: Ctx) {
           </ul>
         )}
       </Card>
+      <TokenBreakdown tb={m.token_breakdown} />
       <Card title="Tokens per hour" right={<span className="ink-2 text-xs">oldest to newest</span>}>
         <Bars title="Tokens per hour, last 24 hours" data={g.hourly.map((h: any) => ({ label: when(h.t), value: h.tokens, tip: `${when(h.t)}: ${fmtInt(h.tokens)} tokens, ${h.answers} answers, ${h.n429} cut-offs` }))} unit=" tokens" />
       </Card>
