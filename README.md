@@ -13,14 +13,68 @@ eval_retrieval.py          retrieval regression checks (python eval_retrieval.py
 .github/workflows/         daily calendar refresh, keep-warm ping
 ```
 
+## Where to read what
+| Need | Read |
+|---|---|
+| Quick start, hosting, automations | this file |
+| Ingestion pipeline, stages, flags | [pipeline/README.md](pipeline/README.md) |
+| Abuse wall (strikes), reserved capacity, Groq limit, Watch list | [docs/ABUSE_AND_QUOTA.md](docs/ABUSE_AND_QUOTA.md) |
+| Answer-quality methodology and fix log | [QUALITY_AUDIT.md](QUALITY_AUDIT.md), [QUALITY_REPORT.md](QUALITY_REPORT.md) |
+| Data audits | [CALENDAR_AUDIT.md](CALENDAR_AUDIT.md), [SPORTS_AUDIT.md](SPORTS_AUDIT.md) |
+| Owner to-do list (needs a person) | [NEEDS_USER.md](NEEDS_USER.md) |
+| Historical snapshots, not maintained | [QUEUE_SUMMARY.md](QUEUE_SUMMARY.md), [QUEUE_LOG.md](QUEUE_LOG.md), [HANDOFF.txt](HANDOFF.txt) |
+| Privacy / terms shown to users | [PRIVACY.md](PRIVACY.md), [TERMS.md](TERMS.md) |
+
 ## Run it locally
 ```bash
 npm ci && BACKEND_URL=http://localhost:8765 npm run dev          # frontend on :3000
 pip install -r requirements.txt && uvicorn query_server:app --port 8765   # backend (needs .env)
 ```
+Tests (offline, no secrets): `ANALYTICS_DISABLED=1 GROQ_API_KEY=x python scripts/run_tests.py unit` (`slow` and `all` also exist; `check` compiles everything), and `node --experimental-strip-types scripts/*.test.mjs`. Python 3.10+.
+
 `.env` needs `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY` (the **service / secret** key, never the anon key),
 `GROQ_API_KEY`; optionally `METRICS_TOKEN` and `NUEVAI_CALENDAR_URL`. `GET /health` reports `data_ok`; if it is
 `false` the backend cannot read the knowledge base and chat answers with an explicit error.
+
+## Configuration and defaults
+Everything is optional except the first three. "Unset" shows what the system does when you make no choice.
+
+| Variable (where) | Default / when unset | Effect |
+|---|---|---|
+| `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY` (Render, GitHub) | required | knowledge base, embeddings, analytics. Missing/invalid: `/health` says `data_ok:false` and chat answers with an explicit error |
+| `GROQ_API_KEY` (Render) | required | model access. Missing or rejected (401/403): chat degrades to the facts-and-links answer, no crash |
+| `LLM_MODEL` (Render) | `openai/gpt-oss-120b` | primary model |
+| `LLM_FALLBACKS` (Render) | `openai/gpt-oss-20b,qwen/qwen3.8-27b` | tried in order on rate limit, overload, timeout or empty reply |
+| `LLM_BUDGET_S` | 25 | total seconds the model chain may take before the degraded answer |
+| `METRICS_TOKEN` (Render) | unset = Insights off | every `/api/metrics*` returns 503 without it |
+| `RATE_PER_USER_PER_MIN`, `RATE_GLOBAL_PER_MIN` | 20, 150 | chat rate limits (HTTP 429) |
+| `RATE_LUNCH_PER_IP_PER_MIN`, `RATE_LUNCH_GLOBAL_PER_MIN` | 60, 600 | `/lunch` limits |
+| `GROQ_LIMIT_TPD`, `GROQ_LIMIT_TPM`, `GROQ_LIMIT_RPD` | 200000, 8000, 1000 | the free-plan limits Insights measures against; change when the plan changes |
+| `QUOTA_BROWSER_CAP`, `QUOTA_HEAVY`, `QUOTA_RESERVE_PCT` | 100000, 40000, 88 | per-browser ceiling, "heavy user" line, capacity share after which only light users get model answers |
+| `PROXY_KEY` (Vercel **and** Render) | unset = proxy address header trusted as-is | shared secret so only the Next.js proxy can supply the visitor address |
+| `WALL_SALT` | `nuevai-wall` (public) | salt for hashed addresses; set a private value |
+| `WALL_BYPASS_KEY`, `WALL_EXEMPT_IDS` | unset = nobody exempt | owner testing without earning strikes |
+| `DB_TIMEOUT_S`, `VECTOR_BUDGET_S`, `EMBED_QUERY_TIMEOUT` | 10, 14, 8 | database / vector / embedding time limits; on timeout the answer degrades instead of hanging |
+| `WARM_TOP`, `WARMUP_DISABLED` | 30, off | answers pre-computed on boot; set `WARMUP_DISABLED=1` for local eval so no tokens are spent |
+| `ANSWER_L2_DISABLED`, `DIRECT_ANSWERS`, `FTS_ENABLED`, `MULTI_QUERY`, `STRUCT_DOCS` | L2 on, 1, 1, 1, 2 | persistent answer cache; no-LLM direct answers; keyword search; second vector query; documents kept beside a structured answer |
+| `CHUNKS_TABLE`, `MATCH_RPC` | `document_chunks_v2`, `match_chunks_v2` | knowledge-base table and vector function |
+| `INSIGHTS_MAX_ROWS`, `SCHOOL_YEAR_START`, `ANALYTICS_DISABLED` | 60000, derived (Aug 1), off | dashboard row cap; school-year boundary; tests only |
+| `BACKEND_URL` / `CHAT_API_URL` (Vercel) | `https://nuevai-backend.onrender.com` | where the frontend sends API calls |
+
+**What a visitor gets when things fail** (no choice made, no error page): a model failure or timeout -> next fallback model -> a degraded answer built from
+retrieved text with Try again / calendar chips; a held browser (quota) -> the same degraded answer plus an explanation; refused or hedged answers are never
+cached; answers from a non-primary model are cached 5 min in memory only. Details: [docs/ABUSE_AND_QUOTA.md](docs/ABUSE_AND_QUOTA.md).
+
+**Sessions and memory:** there are no accounts. The browser keeps in localStorage a random `anon_id` (`nuevai.uid`), the conversation (`nuevai.chat.v2`), the grade/campus choice (`nuevai.grade`) and calendar filters; the server stores no conversation state, only the anonymous analytics events. Server memory (wall state, quota ledger, caches) is rebuilt or refilled after a restart; the wall is replayed from analytics events.
+
+**Human approval points:** the owner (via Insights) decides bans/forgiveness, flags and audience overrides; data corrections and deletions of indexed rows
+are never automatic (`--prune`, `scripts/flag_rows.py --apply` and the SQL printed by `--sql` are run by a person); forwarded emails are accepted only from
+allow-listed senders.
+
+## Abuse protection and capacity
+Clear attacks (prompt injection, threats, harmful requests) get a warning, then a 1 h pause, a 24 h pause, then a ban; the last 12% of the free daily
+capacity is reserved for light users, and one browser cannot use more than 100k tokens a day. Silly questions are never penalised. Full spec,
+defaults and failure behaviour: [docs/ABUSE_AND_QUOTA.md](docs/ABUSE_AND_QUOTA.md).
 
 ## Hosting
 - **Frontend:** Vercel (`BACKEND_URL` or `CHAT_API_URL` points at the backend).
@@ -38,7 +92,7 @@ Automations (all free: GitHub Actions + the existing Supabase/Render/Groq free p
 |---|---|---|---|
 | `ci.yml` | every PR and push to main / `auto/**` | the FAST tier, no secrets and no network: compiles all Python, `python scripts/run_tests.py check` + `unit` (the offline Python tests, about 30 s), the Node logic tests (`scripts/*.test.mjs`), then `tsc --noEmit` and `next build` | locally: `python scripts/run_tests.py unit`, `for f in scripts/*.test.mjs; do node --experimental-strip-types $f; done`, `npx tsc --noEmit && npx next build`; on GitHub: Actions > CI > Re-run |
 | `nightly-tests.yml` | daily 09:30 UTC (and by hand) | the SLOW tier: `python scripts/run_tests.py slow` (failure drills with real retrieval and a faked model, LLM 401/403/5xx degradation, `eval_retrieval.py`, `eval_quality.py --mode retrieval`; read-only against the live index) and `scripts/e2e-smoke.mjs` against the deployed site (pages, old-address redirect, calendar shape and no duplicate events, chat greeting / lunch line / validation / prompt injection, metrics closed). No AI quota; test traffic is marked `x-nuevai-test` | locally: `python scripts/run_tests.py slow`, `node --experimental-strip-types scripts/e2e-smoke.mjs`; on GitHub: Actions > Nightly subsystem and end-to-end tests > Run workflow |
-| `nightly-quality.yml` | daily 10:15 UTC | wakes the backend, runs `eval_golden.py` serially (6 s between questions, uses Groq quota, about 30-40 min), uploads the report as the `golden-report` artifact, then `scripts/check_baseline.py` fails the run (GitHub emails the owner) if the score is below `eval_baseline.json` score minus tolerance (now 0.872 - 0.05), or if fewer than 60% of questions could be graded (rate limits) | Actions > Nightly quality > Run workflow; locally `python eval_golden.py <backend-url>` then `python scripts/check_baseline.py --report data/eval/golden_*.json` |
+| `nightly-quality.yml` | **schedule disabled** (manual only: Actions > Nightly quality > Run workflow, after `gh workflow enable` if GitHub has it disabled; it spends the shared Groq quota) | wakes the backend, runs `eval_golden.py` serially (6 s between questions, uses Groq quota, about 30-40 min), uploads the report as the `golden-report` artifact, then `scripts/check_baseline.py` fails the run (GitHub emails the owner) if the score is below `eval_baseline.json` score minus tolerance (now 0.872 - 0.05), or if fewer than 60% of questions could be graded (rate limits) | Actions > Nightly quality > Run workflow; locally `python eval_golden.py <backend-url>` then `python scripts/check_baseline.py --report data/eval/golden_*.json` |
 | `refresh-knowledge-base.yml` ("Refresh calendar") | daily 13:30 UTC | iCal + cafe lunch menus + live team sheets -> chunk -> index (details below). Around it: `scripts/index_guard.py before/after` fails the job if the chunk table loses more than 10% of its rows, then `scripts/audit_data.py --ci` re-checks the index against the feed and the live sheets, then a health summary is written to the run page. Fails only on a pipeline error, the guard, a real audit mismatch or a missing calendar secret; the artifact upload (retried, then ignored) never fails it | Actions > Refresh calendar > Run workflow; locally `python run_pipeline.py --stages calendar,lunch,live,chunk,index --dry-run` (look first) and `python scripts/audit_data.py --ci` (or without `--ci` for all groups) |
 | `keep-warm.yml` | every 10 min | pings `/health` so Render's free plan stays awake | - |
 | `scripts/weekly_digest.py` | by hand, weekly | prints a markdown digest (visitors, top questions, failures, feedback; grader traffic excluded, emails/numbers masked); read-only, sends nothing | `python scripts/weekly_digest.py --days 7` (needs `.env`) and paste the output into a chat |
@@ -51,7 +105,7 @@ Automations (all free: GitHub Actions + the existing Supabase/Render/Groq free p
 - **Special schedules.** The master schedule's "Special Schedule Configurations" (Community 40', Community 90', full-day events) are read from the workbook cells by `pipeline/workbooks.py` and written into the affected `school_day` records; the Calendar tab shows the A/B/A'/B' badge from those records (`/api/calendar` `days`). These come from the workbook export, so they refresh when the owner re-exports it and runs `python run_pipeline.py --stages manual,chunk,index`.
 
 ### Insights: product analytics and operations dashboard (`/insights`, `analytics.py`, `insights.py`)
-What is tracked (anonymous only: a random browser id and a session id; no accounts, no IPs, no names, no stored personal data):
+What is tracked (anonymous only: a random browser id and a session id; no accounts, no names, no stored personal data; the abuse wall keeps only a salted hash of the network address, never the address):
 - **Browser events** (`lib/analytics.ts`, via `/api/track`): page/tab/feature clicks, `chat_sent` (with `via`), `chat_rendered` (time to first words and full answer as the visitor saw it), web vitals, client errors, and `session_start` with `visit_number`, `first_visit`, `days_since_first`. Every batch carries an envelope (`flags`: `i` internal, `wd` webdriver, `dev` localhost) and each event a client `eid`, so retries and double flushes are ignored.
 - **Server events** (`query_server.py`, one `chat_answered` per question): `route` (cache_l1, cache_l2, canned, guard, structured, llm, degraded), final `model`, `fb`/`fb_why` (fallback and why), `attempts` (each model tried: status, error kind rate_limit/overloaded/timeout/connection/server_error/other, latency, retry-after), `retries`, `pt`/`ct`/`tok_src` (provider token usage, or a labelled estimate), stage timings (embed/vector/calendar/rerank/llm/total), `inflight`, `rss_mb`, `cold`, `up_s`, `topic`, `alen`. Plus `server_boot`, `rate_limited{limiter}`, `dependency_error{dep}`. All of it fails silent and adds no network round-trip to the answer path.
 - Events stamped before this version have none of the server fields; the dashboard says so ("Data notes") and never back-fills them.
@@ -60,11 +114,11 @@ Audiences (`audience.py`): every event is stamped `user | internal | test | bot`
 
 Mark yourself: open `/insights` with a valid token (it sets a localStorage flag; undo on the Audience tab), or visit `/?internal=1` on another device (`?internal=0` undoes it). Already-recorded history: Insights > Audience > "Heaviest browsers" > real / me / test / bot (adds an override row; nothing is edited or deleted).
 
-Dashboard: sticky header (token, range 24h/7d/30d/90d/All, audience selector, Pacific-time note, refresh, last updated, data-health strip); tabs Overview, Adoption, Usage, Engagement, Questions, Quality, System, Recent, Audience, Data notes. The state is kept in the URL (`?range=7&aud=users&tab=system`). Default audience is real users.
+Dashboard: sticky header (token, range 24h/7d/30d/90d/All, audience selector, Pacific-time note, refresh, last updated, data-health strip); tabs Overview (a hub: needs-attention list, Groq limit, concerns, then usage), Groq limit, Watch list (suspicious browsers, per-browser history, strike / pause / ban / message), Adoption, Usage, Engagement, Questions, Quality, System, Recent, Audience, Data notes. Wall and quota: [docs/ABUSE_AND_QUOTA.md](docs/ABUSE_AND_QUOTA.md). The state is kept in the URL (`?range=7&aud=users&tab=system`). Default audience is real users.
 
 Aggregation (trade-off): the server loads one bounded, projected window (`ts,anon_id,session_id,event,props,ua`, newest first, paged by 1000, capped at `INSIGHTS_MAX_ROWS` = 60,000 with a visible `truncated` flag) for the range plus the previous equal period, and aggregates in Python with Pacific-time (DST aware) bucketing; results are cached 60 s. New-vs-returning, retention and funnels use an all-time per-browser profile from the SQL function `analytics_anon_profile()` (first seen, Pacific active dates, ingestion audience stamps, UAs), so they stay true outside the window. This is simple and correct up to tens of thousands of events per range; if volume grows 10x, move the heavy sums into SQL functions (the output shape of `insights.build` is the contract). Everything is testable offline (`test_insights.py`).
 
-Data health: buffer flushed every 5 s and on shutdown (FastAPI lifespan + atexit), counters for accepted/written/dropped/duplicate/rejected events, last flush time, flush errors and table status, shown in the header strip and the Data notes tab. Retention of events: all history is kept; nothing is purged (no deletion tooling exists on purpose). Privacy: no IPs, no accounts, anonymous ids only; questions are stored truncated to 300 characters as before.
+Data health: buffer flushed every 5 s and on shutdown (FastAPI lifespan + atexit), counters for accepted/written/dropped/duplicate/rejected events, last flush time, flush errors and table status, shown in the header strip and the Data notes tab. Retention of events: all history is kept; nothing is purged (no deletion tooling exists on purpose). Privacy: no raw IPs (only a salted hash used by the abuse wall), no accounts, anonymous ids only; questions are stored truncated to 300 characters as before.
 
 ### Forwarded school emails (`email-ingest.yml`)
 The owner forwards a school email (info update, schedule change) to a dedicated Gmail inbox; every 30 minutes a GitHub Action reads the unread

@@ -1,3 +1,5 @@
+> **Historical snapshot (2026-10); not maintained.** It describes the unmerged-queue era (before `auto/queue` was merged into `main`). For current behaviour read [README.md](README.md) and [docs/ABUSE_AND_QUOTA.md](docs/ABUSE_AND_QUOTA.md).
+
 # Queue log
 
 ## 01 - golden question set and grader (2026-10-25)

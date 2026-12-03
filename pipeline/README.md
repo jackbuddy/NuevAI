@@ -19,7 +19,7 @@ python run_pipeline.py                    # the real run (needs SUPABASE_* in .e
 | `calendar` | Reads the iCal feed in `NUEVAI_CALENDAR_URL` into dated event chunks + per-day digests (category, division, no-classes tags). The index stage removes cancelled/moved future events and dropped team-sheet games, and keeps past events of the school year as history. | No |
 | `google` | Exports every linked Google Doc / Sheet / Slides file (course catalog, handbooks, club lists), following links between docs 2 hops deep. | No, for "anyone with the link" files. Private files are listed in `needs_access.json`. |
 | `chunk`  | Also builds the canonical lists (`pipeline/canonical.py`: clubs by day, departments and courses, no-class days, teams with schedules, forms/links directory) and the curated fact records, and removes credentials/passcodes/personal cell numbers (`pipeline/safety.py`). Heading-aware ~1,100-char chunks that carry their section trail; boilerplate de-duplicated. Builds the **link registry** and one retrievable "link card" per booking / form / payment / calendar / document / portal link. | No |
-| `index`  | Embeds only new or changed chunks (BAAI/bge-large-en-v1.5, same as the server) and upserts to `document_chunks`. | No |
+| `index`  | Embeds only new or changed chunks (gte-small, 384-d, through the `embed` Supabase Edge Function, the same path the server uses for questions) and upserts to `document_chunks_v2` (`settings.py`). | No |
 
 Useful flags: `--additive-only` (index: insert new rows only, never rewrite/flag/delete; use with `--only-source`), `--stages chunk,index`, `--max-public-pages N`, `--prune`
 (delete chunks this pipeline wrote for pages that disappeared), `--prune-legacy`
@@ -42,7 +42,7 @@ index) and `keep-warm.yml` pings the backend every 10 minutes. The public site i
 ## The app (frontend + backend)
 
 * `query_server.py` (FastAPI, Render): `/api/chat/stream` (SSE), `/api/chat`, `/api/calendar`, `/api/links`,
-  `/api/track`, `/api/metrics`, `/health`. Retrieval = vector search + cross-encoder rerank + structured calendar
+  `/api/track`, `/api/metrics`, `/health`. Retrieval = vector search + lexical rerank + keyword (FTS) search + structured calendar
   lookup (`intent.py`, `rag.py`). Answers and embeddings are cached (`cache.py`).
 * Next.js app (`app/`, `components/`, `lib/`, Vercel): Chat, Calendar, Resources, and `/insights`.
 * Regression check: `python eval_retrieval.py`.
@@ -54,11 +54,13 @@ server stores them in Supabase table `analytics_events` (run `supabase/analytics
 records each answer with its timings. View everything at `/insights` with the `METRICS_TOKEN` set on the backend.
 
 ### Environment variables
+Full list with defaults: README "Configuration and defaults".
+
 | Where | Name | Purpose |
 |---|---|---|
 | Render | `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `GROQ_API_KEY` | data + LLM |
-| Render | `METRICS_TOKEN` | enables `/api/metrics` and the `/insights` page |
-| Render | `LLM_MODEL` (optional) | override the default `openai/gpt-oss-120b` |
+| Render | `METRICS_TOKEN` | enables `/api/metrics*` and the `/insights` page (unset = 503) |
+| Render | `LLM_MODEL`, `LLM_FALLBACKS` (optional) | primary model (default `openai/gpt-oss-120b`) and comma-separated fallbacks |
 | Vercel | `CHAT_API_URL` or `BACKEND_URL` | backend address (default `https://nuevai-backend.onrender.com`) |
 | GitHub | `NUEVAI_CALENDAR_URL`, `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY` | daily calendar refresh |
 

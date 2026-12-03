@@ -1,3 +1,6 @@
+NOTE: historical (25 Oct 2026). `auto/queue` has since been merged into main; nuevaai.org is the canonical domain; the wall/quota/Groq-limit work is in docs/ABUSE_AND_QUOTA.md.
+Treat the sections below as background and verify against README.md.
+
 NUEVAI PROJECT HANDOFF  (paste this whole file into a new chat)
 Rewritten 25 Oct 2026 after the unattended quality queue (prompts 01-12). Status: production (main) is the 23 Oct build and is in alpha;
 all queue work is on the LOCAL branch auto/queue (11 commits + this wrap-up), NOT merged, NOT deployed. See QUEUE_SUMMARY.md first.

@@ -3,7 +3,7 @@
 For each question, in parallel:
   1. embed (cached) -> vector search over the chunk table (wide: 24 candidates)
   2. structured calendar lookup when the question has a date / sport / event signal
-Then a small cross-encoder reranks the vector candidates, and everything is
+Then a cheap lexical score (no model; the server has ~100 MB to spare) reranks the vector candidates, and everything is
 shaped into a compact, correctly ordered context block for the model.
 """
 import difflib

@@ -1,3 +1,5 @@
+> **Historical snapshot (2026-10-25); not maintained.** It describes the unmerged-queue era (before `auto/queue` was merged into `main`). For current behaviour read [README.md](README.md) and [docs/ABUSE_AND_QUOTA.md](docs/ABUSE_AND_QUOTA.md).
+
 # Queue summary (auto/queue, prompts 01-12, 2026-10-25)
 
 Read this first. Nothing here is merged or deployed. Live site: https://nuev-ai.vercel.app (frontend), https://nuevai-backend.onrender.com (API), both taken from HANDOFF.txt.
