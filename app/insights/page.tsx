@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Logo } from '@/components/Logo';
 import { isInternal, setInternal } from '@/lib/analytics';
 import { Adoption, AudiencePanel, Engagement, FirstVisit, Notes, Overview, Questions, Quality, Recent, System, Usage, type Ctx, type M } from './sections';
+import { GroqLimit, WatchList } from './watch';
 import { ago, Help, pac, Pill } from './ui';
 
 const TOKEN_KEY = 'nuevai.metrics.token';
@@ -12,7 +13,7 @@ const RANGES: { d: number; label: string }[] = [{ d: 1, label: '24h' }, { d: 7, 
 const AUDS: { id: string; label: string }[] = [{ id: 'users', label: 'Real users' }, { id: 'users_internal', label: 'Users + internal' }, { id: 'test_bots', label: 'Test & bots' }, { id: 'all', label: 'Everything' }];
 const TABS = [
   { id: 'overview', label: 'Overview' }, { id: 'firstvisit', label: 'First visit' }, { id: 'adoption', label: 'Adoption' }, { id: 'usage', label: 'Usage' }, { id: 'engagement', label: 'Engagement' },
-  { id: 'questions', label: 'Questions' }, { id: 'quality', label: 'Quality' }, { id: 'system', label: 'System' }, { id: 'recent', label: 'Recent' },
+  { id: 'questions', label: 'Questions' }, { id: 'quality', label: 'Quality' }, { id: 'system', label: 'System' }, { id: 'groq', label: 'Groq limit' }, { id: 'watch', label: 'Watch list' }, { id: 'recent', label: 'Recent' },
   { id: 'audience', label: 'Audience' }, { id: 'notes', label: 'Data notes' },
 ] as const;
 type TabId = (typeof TABS)[number]['id'];
@@ -157,6 +158,8 @@ export default function Insights() {
                 {tab === 'questions' && <Questions {...ctx} />}
                 {tab === 'quality' && <Quality {...ctx} />}
                 {tab === 'system' && <System {...ctx} />}
+                {tab === 'groq' && <GroqLimit {...ctx} />}
+                {tab === 'watch' && <WatchList {...ctx} />}
                 {tab === 'recent' && <Recent {...ctx} />}
                 {tab === 'audience' && <AudiencePanel {...ctx} internal={internal} onInternal={toggleInternal} />}
                 {tab === 'notes' && <Notes {...ctx} />}

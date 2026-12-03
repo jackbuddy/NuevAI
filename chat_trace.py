@@ -109,9 +109,13 @@ class Trace:
         self.dep_errors: list[dict] = []
         self.topic_hint: str | None = None
 
-    def attempt(self, model: str, outcome: str, status: int | None = None, kind: str | None = None, ms: int = 0, retry_after: float = 0.0):
+    def attempt(self, model: str, outcome: str, status: int | None = None, kind: str | None = None, ms: int = 0, retry_after: float = 0.0, **extra):
+        """extra: lim (TPD|TPM|RPD|RPM), used, cap, parsed from Groq's 429 message (groq_usage.parse_limit_message)."""
         try:
             a = {"m": model, "o": outcome, "ms": int(ms)}
+            for k in ("lim", "used", "cap"):
+                if extra.get(k) is not None:
+                    a[k] = extra[k]
             if status:
                 a["s"] = int(status)
             if kind:

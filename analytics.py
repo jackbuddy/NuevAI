@@ -72,6 +72,7 @@ class Analytics:
         self._profile_cache: tuple | None = None
         self._override_cache: tuple | None = None
         self._mem_overrides: dict = {}
+        self._watch_mem: dict = {}               # anon_id -> {flag, note, at}: flags not yet visible in the loaded rows
         self.overrides_ok: bool | None = None
         self.profiles_ok: bool | None = None
         if start_thread:
@@ -326,6 +327,37 @@ class Analytics:
         out["meta"]["truncated_source"] = truncated
         self._out_cache[key] = (time.time(), out)
         return out
+
+    # ---- watch list (watch.py): who to look at, what one browser asked, and the owner's flags
+    def watch(self, days: int) -> dict:
+        import watch
+        rows, truncated = self.raw_window(days)
+        out = watch.build(rows, datetime.now(timezone.utc), days, self._profiles(), self.overrides(), flags=self._watch_mem)
+        out["truncated_source"] = truncated
+        return out
+
+    def watch_user(self, short_id: str, days: int) -> dict:
+        import watch
+        rows, _ = self.raw_window(days)
+        anon = watch.resolve(rows, short_id)
+        if not anon:
+            raise KeyError("unknown id")
+        prof = next((x for x in (self._profiles() or []) if x.get("anon_id") == anon), None)
+        return watch.detail(rows, anon, prof, flags=self._watch_mem)
+
+    def watch_flag(self, short_id: str, flag: bool, note: str, days: int = 90) -> dict:
+        """Flag or unflag a browser. Stored as an `admin_flag` event (latest wins) and kept in memory so the list reflects it at once."""
+        import watch
+        import audience as _aud
+        rows, _ = self.raw_window(days)
+        anon = watch.resolve(rows, short_id)
+        if not anon:
+            raise KeyError("unknown id")
+        note = (note or "")[:200]
+        self._watch_mem[anon] = {"flag": bool(flag), "note": note, "at": datetime.now(timezone.utc).isoformat()}
+        self.record("admin_flag", _aud.SYSTEM_ID, "", {"target": anon, "flag": bool(flag), "note": note}, server_event=True)
+        self._out_cache.clear()
+        return {"id": short_id, "flagged": bool(flag), "note": note}
 
     def heaviest(self, limit: int = 40) -> dict:
         import insights

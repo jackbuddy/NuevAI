@@ -22,6 +22,7 @@ import settings
 from analytics import Analytics
 from cache import TTLCache
 import event_precedence
+import groq_usage
 import lunchline
 from answer_store import AnswerStore
 from rag import Retriever, build_context
@@ -647,15 +648,17 @@ def _create(msgs, model: str, stream: bool, _round: int = 0, trace: Trace | None
             break
         t_a = time.time()
         try:
-            out = groq_client.with_options(timeout=max(3.0, min(left, 20.0))).chat.completions.create(messages=msgs, stream=stream, **_llm_kwargs(m, boost))
+            out = _groq_create(m, msgs, stream, max(3.0, min(left, 20.0)), boost)
             if trace is not None:
                 trace.attempt(m, "ok", ms=(time.time() - t_a) * 1000)
             return out, m
         except APIStatusError as e:
             last = e
             ra = _retry_after(str(e)) if e.status_code == 429 else 0.0
+            lim = (groq_usage.note_rate_limit(m, str(e)) or {}) if e.status_code == 429 else {}      # which limit, how much was used (Groq's own words)
             if trace is not None:
-                trace.attempt(m, "error", e.status_code, chat_trace.error_kind(e.status_code, type(e).__name__), (time.time() - t_a) * 1000, ra)
+                trace.attempt(m, "error", e.status_code, chat_trace.error_kind(e.status_code, type(e).__name__), (time.time() - t_a) * 1000, ra,
+                              lim=lim.get("code"), used=lim.get("used"), cap=lim.get("limit"))
             if e.status_code not in RETRYABLE_STATUS:
                 raise
             all_rate_limited &= e.status_code == 429
@@ -686,6 +689,19 @@ def _answer_context(msgs: list[dict]) -> str:
     system = msgs[0]["content"] if msgs else ""
     ctx = system.rsplit("\n\nCONTEXT:\n", 1)[-1] if "\n\nCONTEXT:\n" in system else ""
     return ctx + "\n" + "\n".join(m["content"] for m in msgs if m.get("role") == "user")
+
+
+def _groq_create(model: str, msgs, stream: bool, timeout: float, boost: bool):
+    """One Groq call. When the SDK can hand back the raw response, Groq's x-ratelimit-* headers are kept (groq_usage.note_headers); the result is the same
+    completion or stream either way, and a header problem can never fail an answer."""
+    comp = groq_client.with_options(timeout=timeout).chat.completions
+    kw = dict(messages=msgs, stream=stream, **_llm_kwargs(model, boost))
+    raw = getattr(comp, "with_raw_response", None)
+    if raw is None:
+        return comp.create(**kw)
+    r = raw.create(**kw)
+    groq_usage.note_headers(model, getattr(r, "headers", None))
+    return r.parse()
 
 
 def _llm_kwargs(model: str, boost: bool = False) -> dict:
@@ -1035,6 +1051,7 @@ def chat_endpoint(req: QueryRequest, request: Request):
 
 
 _hits: dict[str, list[float]] = {}
+_groq_check_at = 0.0
 _hits_lock = threading.Lock()
 PER_USER_PER_MIN = int(os.getenv("RATE_PER_USER_PER_MIN", "20"))
 GLOBAL_PER_MIN = int(os.getenv("RATE_GLOBAL_PER_MIN", "150"))
@@ -1393,7 +1410,7 @@ def metrics(request: Request, days: int = 7, token: str = "", aud: str = "users"
     sel = aud if aud in ("users", "users_internal", "test_bots", "all") else "users"
     out = analytics.summary(_clamp_days(days), sel, force=bool(refresh))
     out = {**out, "server": {"answer_cache": answer_cache.stats(), "embed_cache": retriever.embed_cache.stats(), "embedding": "supabase-edge:gte-small",
-                             "llm_model": LLM_MODEL, "fallbacks": FALLBACK_MODELS, "inflight": chat_trace.inflight_now(), "uptime_s": round(time.time() - chat_trace.BOOT_TS),
+                             "llm_model": LLM_MODEL, "fallbacks": FALLBACK_MODELS, "groq_live": groq_usage.snapshot(), "inflight": chat_trace.inflight_now(), "uptime_s": round(time.time() - chat_trace.BOOT_TS),
                              "rss_mb": chat_trace.rss_mb()}}
     return out
 
@@ -1443,6 +1460,64 @@ def metrics_mark(body: MarkBody, request: Request, token: str = ""):
         return analytics.mark(body.id, body.audience, body.note)
     except KeyError:
         raise HTTPException(404, "Unknown browser id (the list may have changed; reload it).")
+
+
+@app.post("/api/metrics/groq-check")
+def metrics_groq_check(request: Request, token: str = ""):
+    """'Check now': one 1-token request per model, only to read Groq's own rate-limit headers (about 75 tokens in total). Admin only; rate limited to one per 20 s."""
+    _check_token(request, token)
+    global _groq_check_at
+    now = time.time()
+    if now - _groq_check_at < 20:
+        raise HTTPException(429, "Checked a moment ago; wait a few seconds.")
+    _groq_check_at = now
+    out = {}
+    for m in [LLM_MODEL] + [x for x in FALLBACK_MODELS if x != LLM_MODEL]:
+        try:
+            comp = groq_client.with_options(timeout=15).chat.completions
+            raw = getattr(comp, "with_raw_response", None)
+            if raw is None:
+                out[m] = {"ok": False, "error": "this SDK cannot read headers"}
+                continue
+            r = raw.create(model=m, messages=[{"role": "user", "content": "hi"}], max_tokens=1, **({"extra_body": {"reasoning_effort": "low"}} if m.startswith("openai/gpt-oss") else {}))
+            groq_usage.note_headers(m, r.headers)
+            out[m] = {"ok": True}
+        except Exception as ex:
+            msg = str(ex)
+            lim = groq_usage.note_rate_limit(m, msg) if getattr(ex, "status_code", None) == 429 else None
+            out[m] = {"ok": False, "status": getattr(ex, "status_code", None), "limit": lim, "error": msg[:160]}
+    return {"checked": out, "snapshot": groq_usage.snapshot()}
+
+
+@app.get("/api/metrics/watch")
+def metrics_watch(request: Request, days: int = 30, token: str = ""):
+    """Browsers whose questions look like attacks or abuse, or that use a lot of the token quota (watch.py). Ranking only; nothing is blocked."""
+    _check_token(request, token)
+    return analytics.watch(_clamp_days(days))
+
+
+@app.get("/api/metrics/watch/user")
+def metrics_watch_user(request: Request, id: str = Query("", max_length=32), days: int = 90, token: str = ""):
+    _check_token(request, token)
+    try:
+        return analytics.watch_user(id, _clamp_days(days))
+    except KeyError:
+        raise HTTPException(404, "Unknown browser id (it may be outside the loaded window; try a longer range).")
+
+
+class WatchFlagBody(BaseModel):
+    id: str = Field(max_length=32)
+    flag: bool
+    note: str = Field(default="", max_length=200)
+
+
+@app.post("/api/metrics/watch/flag")
+def metrics_watch_flag(body: WatchFlagBody, request: Request, token: str = ""):
+    _check_token(request, token)
+    try:
+        return analytics.watch_flag(body.id, body.flag, body.note)
+    except KeyError:
+        raise HTTPException(404, "Unknown browser id (reload the list).")
 
 
 @app.get("/api/metrics/whoami")
