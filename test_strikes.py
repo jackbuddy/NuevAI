@@ -126,7 +126,7 @@ q = Q.Quota()
 q.note("bulk", "m1", 150_000, t0)
 q.note("bulk2", "m2", 100_000, t0)                       # pool = 250k / 400k = 62%: below the reserve line
 check("below the reserve line everyone is served", q.decide("new", True, MODELS, 200_000, t0 + 5) is None)
-q.note("other", "m2", 50_000, t0)                         # 300k / 400k = 75%
+q.note("other", "m2", 110_000, t0)                        # 360k / 400k = 90%
 check("a newcomer in good standing is served in reserve mode", q.decide("new", True, MODELS, 200_000, t0 + 5) == None)
 check("a browser with strikes is not, once the pool is past the line", q.decide("bad", False, MODELS, 200_000, t0 + 5) == "reserved")
 q.note("mid", "m1", 45_000, t0)

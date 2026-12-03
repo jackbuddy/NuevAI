@@ -306,7 +306,7 @@ check("quota: a held visitor never reaches the model (429 with the reason, handl
 check("quota: a new visitor is not held", qs._hold_reason(qs.QueryRequest(query="x", anon_id="fresh-1"), type("R", (), {"headers": {}, "client": None})()) is None)
 fresh()
 for m in [qs.LLM_MODEL] + qs.FALLBACK_MODELS:
-    qs.quota_ledger.note("other", m, 150_000, _t.time())
+    qs.quota_ledger.note("other", m, 190_000, _t.time())
 req_ok = type("R", (), {"headers": {}, "client": None})()
 check("quota: in reserve mode a clean newcomer is still served", qs._hold_reason(qs.QueryRequest(query="x", anon_id="clean-new"), req_ok) is None)
 qs.wall.strike("bad-one", "", "injection", "q", now=_t.time())

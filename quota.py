@@ -2,7 +2,7 @@
 
 The plan allows roughly 200,000 tokens per model per rolling 24 hours, shared by everyone. Two rules keep one person from using it all:
   * Per-browser ceiling: a browser that has used BROWSER_CAP tokens in the last 24 hours (about 25 answers) gets no more model answers until some age out.
-  * Reserve: once the whole model chain is RESERVE_AT full, only browsers in good standing that have used less than HEAVY tokens get model answers. The rest keep
+  * Reserve: once the whole model chain (every fallback model's budget together) is RESERVE_AT full (default 88%, so the last 12% is kept for real users), only browsers in good standing that have used less than HEAVY tokens get model answers. The rest keep
     everything that costs no tokens (cache, lunch, calendar, direct answers, plain retrieved text).
 Both only decide whether a model call is allowed; the caller turns a "no" into the normal degraded answer (retrieved text), never an error page.
 In-memory rolling ledger, rebuilt from analytics after a restart. Pure and thread safe; the clock is injectable. See test_strikes.py.
@@ -24,7 +24,7 @@ def _env(name: str, default: int) -> int:
 
 BROWSER_CAP = _env("QUOTA_BROWSER_CAP", 100_000)
 HEAVY = _env("QUOTA_HEAVY", 40_000)
-RESERVE_AT = _env("QUOTA_RESERVE_PCT", 70) / 100.0
+RESERVE_AT = _env("QUOTA_RESERVE_PCT", 88) / 100.0
 TPD = _env("GROQ_LIMIT_TPD", 200_000)
 
 CAP_TEXT = ("You've used a large share of today's free capacity from this device. To keep the assistant available for everyone, model answers are paused for you until "
