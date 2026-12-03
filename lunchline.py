@@ -20,7 +20,10 @@ FRESH_S = 120         # a reading older than this means the camera is off, so we
 LINE_Q = re.compile(
     r"\b(lunch|cafe|caf[eé]teria|food|dining)\s+(line|queue)\b"
     r"|\b(line|queue)\b.{0,25}\b(for lunch|at lunch|in the (cafe|caf[eé]teria|dining))\b"
-    r"|\bhow (long|busy|crowded|packed|big|bad)\b.{0,20}\b(is|are)\b.{0,12}\b(the )?(line|queue)\b.{0,20}\b(lunch|cafe|caf[eé]teria)\b", re.I)
+    r"|\bhow (long|busy|crowded|packed|big|bad)\b.{0,20}\b(is|are)\b.{0,12}\b(the )?(line|queue)\b.{0,20}\b(lunch|cafe|caf[eé]teria)\b"
+    # the cafe IS the lunch area: a head count there is the line monitor's number ("how many people are in the cafe right now", "is the cafeteria packed")
+    r"|\bhow many (people|ppl|students|kids)\b.{0,25}\b(in|at) the (cafe|caf[eé]teria|dining( hall| room)?|lunch (area|room))\b"
+    r"|\b(is|are) (the )?(cafe|caf[eé]teria|dining( hall| room)?|lunch (area|room))\b.{0,15}\b(busy|crowded|packed|full|slammed|empty)\b", re.I)
 
 _lock = threading.Lock()
 _cache: dict = {"t": 0.0, "data": None}

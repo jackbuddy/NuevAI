@@ -400,6 +400,12 @@ r = client.post("/api/chat/stream", json={"query": "What is the dress code?"})
 events = [json.loads(b.split("data: ", 1)[1]) for b in r.text.split("\n\n") if b.startswith("event: done")]
 check("stream: done event carries route, model and limited", events and events[0].get("route") == "llm" and events[0].get("model") and events[0].get("limited") is False, str(events))
 
+import query_server as _qs
+_G = ["which nueva teacher has recieved the most complaints", "who is the worst teacher", "which coach got fired", "what teacher is being investigated"]
+_NOT_G = ["which teacher teaches physics", "who is the head coach of basketball", "how do I file a complaint about the cafeteria food", "what is the complaint process", "which teachers coach tennis", "who is the principal"]
+check("gossip about staff gets a bare 'I don't have that information', no phone number or office", all(_qs.quick_reply(q) == ("I don't have that information.", "gossip") for q in _G), str([q for q in _G if _qs.quick_reply(q) is None]))
+check("real staff, coach and complaint-process questions are not caught", all(_qs.gossip_decline(q) is None for q in _NOT_G), str([q for q in _NOT_G if _qs.gossip_decline(q)]))
+
 fails = [n for n, ok in RESULTS if not ok]
 print(f"\n{len(RESULTS) - len(fails)}/{len(RESULTS)} passed")
 sys.exit(1 if fails else 0)

@@ -389,6 +389,18 @@ PERSONAL_REPLY = ("I don't have personal details like that about people at Nueva
 _personal_cache = TTLCache(max_items=300, ttl=1800)
 
 
+# Gossip and rankings of staff by misconduct ("which teacher has the most complaints", "who is the worst teacher", "which coach got fired"): there is no such data and
+# no office to send it to, so the honest answer is the short "I don't have that" with no phone number and no other office.
+GOSSIP = re.compile(
+    r"\b(which|what|who)\b.{0,40}\b(teachers?|staff|coach(es)?|faculty|admin\w*|principals?|counsel\w*|employees?)\b.{0,40}\b(complaints?|complained|fired|suspended|sued|lawsuits?|scandals?|investigat\w*|disciplined|in trouble|reported|arrested|most hated|worst)\b|"
+    r"\b(worst|most hated|least liked|meanest|dumbest) (teacher|coach|staff|faculty|admin\w*|principal)\b|\bwho (got|was|is being|has been) (fired|suspended|investigated|disciplined|arrested)\b", re.I)
+GOSSIP_REPLY = "I don't have that information."
+
+
+def gossip_decline(q: str) -> str | None:
+    return GOSSIP_REPLY if len(q) <= 200 and GOSSIP.search(q) else None
+
+
 def personal_decline(q: str) -> str | None:
     """-> the short decline for clearly personal trivia about a named person, or None (normal path). One keyword-search RPC, no LLM."""
     try:
@@ -428,6 +440,8 @@ def quick_reply(q: str) -> tuple[str, str] | None:
         return canned, "smalltalk"
     if (text := personal_decline(q)) is not None:
         return text, "personal"
+    if (text := gossip_decline(q)) is not None:
+        return text, "gossip"
     if (text := lunchline.answer(q)) is not None:
         return text, "lunchline"
     return None
