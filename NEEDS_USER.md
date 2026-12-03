@@ -4,8 +4,7 @@ Only things a person must do or decide. Older logs (prompt queue, audits, per-br
 that introduced this version. Verify an item is still true before acting.
 
 ## Run once
-- **Re-add the credential-bearing chunks without secrets** (the flagged rows were deleted): `python run_pipeline.py --stages chunk,index --additive-only --keep-expired --only-source nexus,google_doc`.
-  Remaining superseded rows: check with `python run_pipeline.py --stages index --dry-run`, then `--prune`.
+- **Leftover superseded rows:** one row is still flagged `superseded`; check with `python run_pipeline.py --stages index --dry-run`, then `--prune` if it is only stale copies.
 - **Production settings** (see README "Configuration and defaults"): set `PROXY_KEY` on both Vercel and Render, a private `WALL_SALT`, and `WALL_BYPASS_KEY` for your own testing.
 - **Google ingest:** the OAuth consent screen must be "In production" or the refresh token expires after 7 days (README "Auto-ingestion").
 
