@@ -1,4 +1,4 @@
-import { BACKEND } from '@/lib/backend';
+import { BACKEND, clientIpHeaders } from '@/lib/backend';
 
 export const maxDuration = 60;
 export const dynamic = 'force-dynamic';
@@ -9,7 +9,7 @@ export async function POST(req: Request) {
     const body = await req.text();
     const upstream = await fetch(`${BACKEND}/api/chat/stream`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'x-client-ua': (req.headers.get('user-agent') ?? '').slice(0, 200) },
+      headers: { 'Content-Type': 'application/json', 'x-client-ua': (req.headers.get('user-agent') ?? '').slice(0, 200), ...clientIpHeaders(req) },
       body,
       signal: AbortSignal.timeout(58_000),
       cache: 'no-store',

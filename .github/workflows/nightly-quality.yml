@@ -3,9 +3,11 @@ name: Nightly quality
 # Runs the golden question set against the LIVE backend, serially (one request at a time, a pause between them) so it
 # stays under Groq's free-tier limits. Fails, so GitHub emails the owner, when the score falls below eval_baseline.json
 # minus its tolerance, or when too many questions errored to grade. No secrets are needed (the backend URL is public).
+# STOPPED on purpose: this job spends about 1M Groq tokens per run, which is a few days of the free plan's real-visitor budget. The schedule is
+# removed; run it by hand (Actions > Nightly quality > Run workflow) when the quota allows, or restore the cron line below.
 on:
-  schedule:
-    - cron: "15 10 * * *"      # 10:15 UTC, after the daily refresh (13:30 UTC the day before has long finished)
+  # schedule:
+  #   - cron: "15 10 * * *"      # 10:15 UTC, after the daily refresh (13:30 UTC the day before has long finished)
   workflow_dispatch:
 
 permissions:

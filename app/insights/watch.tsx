@@ -69,6 +69,14 @@ export function GroqLimit({ m, api, reload }: Ctx) {
   );
 }
 
+const WALL_TONE: Record<string, 'good' | 'warn' | 'bad'> = { ok: 'good', timeout: 'warn', ban: 'bad' };
+const WALL_LABEL: Record<string, string> = { ok: 'Clear', timeout: 'Paused', ban: 'Banned' };
+const until = (t?: number | null) => (t ? new Date(t * 1000).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : '');
+function WallPill({ w }: { w?: any }) {
+  if (!w) return <span className="ink-2 text-xs">—</span>;
+  return <span className="text-xs"><Pill tone={WALL_TONE[w.state] ?? 'neutral'}>{WALL_LABEL[w.state] ?? w.state}</Pill> {w.strikes ? `${w.strikes} strike${w.strikes === 1 ? '' : 's'}` : ''}{w.state === 'timeout' && w.until ? ` until ${until(w.until)}` : ''}</span>;
+}
+
 const LEVEL: Record<string, { label: string; tone: 'bad' | 'warn' | 'info' }> = { high: { label: 'High', tone: 'bad' }, watch: { label: 'Watch', tone: 'warn' }, flagged: { label: 'Flagged', tone: 'info' } };
 
 export function WatchList({ api, days }: Ctx) {
@@ -82,17 +90,32 @@ export function WatchList({ api, days }: Ctx) {
   if (open) return <Detail id={open} days={days || 90} api={api} onBack={() => { setOpen(null); load(); }} />;
   return (
     <div className="space-y-4">
+      {w.quota && (
+        <Card title="Reserved for real users" help="When the free daily capacity is this full, only browsers with no strikes, not flagged, and light use get model answers. Everyone keeps lunch, calendar, links and saved answers. A single browser is also held after the per-browser ceiling.">
+          <div className="grid gap-3 sm:grid-cols-3">
+            <Kpi label="Daily capacity used" value={fmtPct(w.quota.pool_pct)} sub={`reserve starts at ${fmtPct(w.quota.reserve_at)}`} />
+            <Kpi label="Per-browser ceiling" value={fmtInt(w.quota.browser_cap)} sub="tokens in a rolling 24 hours" />
+            <Kpi label="Counts as heavy" value={fmtInt(w.quota.heavy)} sub={`${w.quota.flagged} flagged browsers held first`} />
+          </div>
+          {w.quota.pool_pct >= w.quota.reserve_at && <p className="mt-3"><Pill tone="warn">Reserve mode is on</Pill></p>}
+        </Card>
+      )}
       <Card title="Browsers worth a look" help={w.note}>
         <p className="ink-2 mb-3 text-xs">{w.considered} browsers asked something in this range; {w.browsers.length} are listed. High is a score of {w.thresholds.high}+, watch is {w.thresholds.watch}+. Nothing here blocks anyone.</p>
-        <SimpleTable empty="No browser stands out." head={['Browser', 'Level', 'Score', 'Questions', 'Tokens', 'Share', 'Signals', 'Examples', '']}
+        <SimpleTable empty="No browser stands out." head={['Browser', 'Level', 'Wall', 'Score', 'Questions', 'Tokens', 'Share', 'Signals', 'Examples', '']}
           rows={w.browsers.map((b: any) => {
             const sig = [...Object.entries(b.signals.guard).map(([k, n]) => `${w.labels[k] ?? k} ×${n}`), b.signals.refused_other ? `refused ×${b.signals.refused_other}` : '', b.signals.burst ? 'burst' : '', b.signals.repeated_questions ? 'repeats' : '', b.signals.rate_limited ? `rate-limited ×${b.signals.rate_limited}` : ''].filter(Boolean);
-            return [<code key="i">{b.id}</code>, <Pill key="l" tone={LEVEL[b.level].tone}>{LEVEL[b.level].label}</Pill>, b.score, fmtInt(b.questions), fmtInt(b.tokens), fmtPct(b.signals.token_share),
+            return [<code key="i">{b.id}</code>, <Pill key="l" tone={LEVEL[b.level].tone}>{LEVEL[b.level].label}</Pill>, <WallPill key="w" w={b.wall} />, b.score, fmtInt(b.questions), fmtInt(b.tokens), fmtPct(b.signals.token_share),
               <span key="s" className="block max-w-xs whitespace-normal text-xs">{sig.join(' · ') || '—'}{b.note ? <em> — {b.note}</em> : null}</span>,
               <span key="x" className="ink-2 block max-w-xs whitespace-normal text-xs">{b.samples.map((s: string) => `“${s}”`).join(' ')}</span>,
               <button key="o" type="button" onClick={() => setOpen(b.id)} className="tap-box rounded-full px-3 py-1 text-xs font-semibold underline">Open</button>];
           })} />
       </Card>
+      {w.wall_only?.length > 0 && (
+        <Card title="Struck or blocked, not on the list above" help="Browsers the wall has acted on that the score would not list in this range.">
+          <SimpleTable head={['Browser', 'Wall', 'Last attack', '']} rows={w.wall_only.map((x: any) => [<code key="i">{x.id}</code>, <WallPill key="w" w={x} />, x.last_cat ?? '—', <button key="o" type="button" onClick={() => setOpen(x.id)} className="tap-box rounded-full px-3 py-1 text-xs font-semibold underline">Open</button>])} />
+        </Card>
+      )}
     </div>
   );
 }
@@ -107,6 +130,12 @@ function Detail({ id, days, api, onBack }: { id: string; days: number; api: Ctx[
   const flag = async (on: boolean) => {
     setBusy(true);
     try { await api('/api/metrics/watch-flag', { method: 'POST', body: JSON.stringify({ id, flag: on, note }) }); await load(); } catch (e: any) { setErr(e.message || 'Could not save.'); }
+    setBusy(false);
+  };
+  const wallDo = async (action: 'ban' | 'timeout' | 'forgive') => {
+    if (action === 'ban' && !window.confirm('Ban this browser from the assistant until you forgive it?')) return;
+    setBusy(true);
+    try { await api('/api/metrics/watch-wall', { method: 'POST', body: JSON.stringify({ id, action, hours: 24 }) }); await load(); } catch (e: any) { setErr(e.message || 'Could not save.'); }
     setBusy(false);
   };
   return (
@@ -127,6 +156,12 @@ function Detail({ id, days, api, onBack }: { id: string; days: number; api: Ctx[
               <input id="flag-note" value={note} maxLength={200} onChange={(e) => setNote(e.target.value)} placeholder="Note (why this one?)" className="surface-2 min-w-0 flex-1 rounded-lg px-3 py-1.5 text-sm" />
               <button type="button" disabled={busy} onClick={() => flag(true)} className="tap-box rounded-full bg-brand-900 px-4 py-1.5 text-xs font-semibold text-white hover:bg-brand-700 disabled:opacity-50">{d.flagged ? 'Update note' : 'Flag'}</button>
               {d.flagged && <button type="button" disabled={busy} onClick={() => flag(false)} className="tap-box rounded-full px-4 py-1.5 text-xs font-semibold underline">Unflag</button>}
+            </div>
+            <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-[var(--line)] pt-3">
+              <span className="text-xs font-semibold">Wall</span><WallPill w={d.wall ?? { state: 'ok', strikes: 0 }} />
+              <button type="button" disabled={busy} onClick={() => wallDo('timeout')} className="tap-box rounded-full px-3 py-1 text-xs font-semibold underline">Pause 24h</button>
+              <button type="button" disabled={busy} onClick={() => wallDo('ban')} className="tap-box rounded-full px-3 py-1 text-xs font-semibold text-rose-800 underline">Ban</button>
+              {d.wall && (d.wall.state !== 'ok' || d.wall.strikes > 0) && <button type="button" disabled={busy} onClick={() => wallDo('forgive')} className="tap-box rounded-full px-3 py-1 text-xs font-semibold underline">Forgive (clear strikes)</button>}
             </div>
             {Object.keys(d.guard_hits).length > 0 && <p className="ink-2 mt-2 text-xs">Caught by the safety rules: {Object.entries(d.guard_hits).map(([k, n]) => `${k} ×${n}`).join(', ')}</p>}
           </Card>

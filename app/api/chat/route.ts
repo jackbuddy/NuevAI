@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { BACKEND } from '@/lib/backend';
+import { BACKEND, clientIpHeaders } from '@/lib/backend';
 
 export const maxDuration = 60;
 export const dynamic = 'force-dynamic';
@@ -10,7 +10,7 @@ export async function POST(req: Request) {
     const body = await req.json();
     const response = await fetch(`${BACKEND}/api/chat`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'x-client-ua': (req.headers.get('user-agent') ?? '').slice(0, 200) },
+      headers: { 'Content-Type': 'application/json', 'x-client-ua': (req.headers.get('user-agent') ?? '').slice(0, 200), ...clientIpHeaders(req) },
       body: JSON.stringify(body),
       signal: AbortSignal.timeout(58_000),
       cache: 'no-store',

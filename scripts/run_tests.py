@@ -22,6 +22,7 @@ UNIT = [
     "test_grounding.py",           # phone numbers, emails and [placeholders] in an answer must come from the retrieved context
     "test_groq_usage.py",          # Groq free-plan tracking: header/429 parsing, rolling 24h picture
     "test_watch.py",               # watch list scoring and per-browser drill-down
+    "test_strikes.py",             # browser wall (strikes, pauses, bans), attack classification, reserved capacity
     "test_format_lint.py",         # the answer-style linter, rule by rule and at its boundaries
     "test_event_properties.py",    # random-schedule invariants of the event merge (fixed seed)
     "test_calendar_merge.py",      # one row per event: feed / sheet / email copies, wording variants

@@ -108,6 +108,7 @@ class Trace:
         self.cold = False
         self.dep_errors: list[dict] = []
         self.topic_hint: str | None = None
+        self.hold: str | None = None         # 'browser_cap' | 'reserved': the model may not be called for this visitor (quota.py); the answer degrades to retrieved text
 
     def attempt(self, model: str, outcome: str, status: int | None = None, kind: str | None = None, ms: int = 0, retry_after: float = 0.0, **extra):
         """extra: lim (TPD|TPM|RPD|RPM), used, cap, parsed from Groq's 429 message (groq_usage.parse_limit_message)."""

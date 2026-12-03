@@ -23,6 +23,9 @@ from analytics import Analytics
 from cache import TTLCache
 import event_precedence
 import groq_usage
+import hashlib
+import quota
+import strikes
 import lunchline
 from answer_store import AnswerStore
 from rag import Retriever, build_context
@@ -62,6 +65,35 @@ def get_supabase():
 
 retriever = Retriever(get_supabase)
 analytics = Analytics(get_supabase)
+
+# ------------------------------------------------------------------ the browser wall (strikes.py) and reserved capacity (quota.py)
+wall = strikes.Wall()
+quota_ledger = quota.Quota()
+_flagged_ids: set = set()                       # browsers the owner flagged on the watch list: they do not get reserved capacity
+WALL_SALT = os.getenv("WALL_SALT", "nuevai-wall")
+PROXY_KEY = os.getenv("PROXY_KEY", "")           # when set, x-client-ip is trusted only with a matching x-proxy-key (the Next.js proxy sends both)
+WALL_BYPASS_KEY = os.getenv("WALL_BYPASS_KEY", "")           # lets the owner test attack wording without earning strikes: send it as x-wall-bypass
+WALL_EXEMPT = {x.strip() for x in os.getenv("WALL_EXEMPT_IDS", "").split(",") if x.strip()}
+_blocked_at: dict[str, float] = {}
+
+
+def _ts_epoch(r) -> float:
+    import watch
+    return watch._ts(r).timestamp()
+
+
+def _wall_boot():
+    """Rebuild strikes, pauses, bans and the token ledger from analytics after a restart (fails open: an empty wall is the default)."""
+    try:
+        import watch
+        rows, _ = analytics.raw_window(90)
+        n = wall.load(rows, _ts_epoch)
+        m = quota_ledger.load(rows, _ts_epoch)
+        _flagged_ids.update(a for a, f in watch.flag_state(rows, analytics._watch_mem).items() if f.get("flag"))
+        print(f"wall: {n} strike events, {m} answers in the ledger, {len(_flagged_ids)} flagged", flush=True)
+    except Exception as e:
+        wall.loaded = True
+        print(f"wall boot skipped: {type(e).__name__}: {str(e)[:120]}", flush=True)
 answer_cache = TTLCache(max_items=800, ttl=ANSWER_TTL)
 answer_l2 = AnswerStore(get_supabase, enabled=not os.getenv("ANSWER_L2_DISABLED"))   # persistent L2 (table answer_cache)
 api_cache = TTLCache(max_items=128, ttl=600)
@@ -142,6 +174,7 @@ def _warm():
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     threading.Thread(target=_warm, daemon=True).start()
+    threading.Thread(target=_wall_boot, daemon=True).start()
     try:
         analytics.record("server_boot", audience.SYSTEM_ID, "", {"reason": "start", "version": os.getenv("RENDER_GIT_COMMIT", "")[:8] or "local",
                                                               "model": LLM_MODEL}, path="/boot", server_event=True)
@@ -636,6 +669,8 @@ def _create(msgs, model: str, stream: bool, _round: int = 0, trace: Trace | None
     own token budget). If every model is rate limited it waits the few seconds Groq asks for and tries once more,
     then gives the visitor a friendly message. Every attempt is recorded on `trace` (analytics only; never affects the flow)."""
     from groq import APIConnectionError, APIStatusError
+    if trace is not None and trace.hold:
+        raise Reserved(trace.hold)
     last, all_rate_limited, waits = None, True, []
     deadline = time.time() + LLM_BUDGET_S
     if trace is not None and trace.requested_model is None:
@@ -742,6 +777,95 @@ def _client_ua(request: Request | None) -> str:
     return (request.headers.get("x-client-ua") or request.headers.get("user-agent", ""))[:200]
 
 
+def _client_ip(request: Request | None) -> str:
+    """The visitor's address, only from a source that really is the visitor: the Next.js proxy's x-client-ip (verified when PROXY_KEY is set), or the first
+    X-Forwarded-For hop of a request that did NOT come through the proxy. Behind the proxy without x-client-ip every visitor would share the proxy's own
+    address, which must never be used to judge anyone, so the answer is '' (no address layer)."""
+    if request is None:
+        return ""
+    h = request.headers
+    v = (h.get("x-client-ip") or "").split(",")[0].strip()
+    if v and (not PROXY_KEY or hmac.compare_digest(h.get("x-proxy-key", ""), PROXY_KEY)):
+        return v[:64]
+    if h.get("x-client-ua"):
+        return ""
+    return (h.get("x-forwarded-for", "").split(",")[0].strip() or (request.client.host if request.client else ""))[:64]
+
+
+def _who(req: QueryRequest, request: Request | None) -> tuple[str, str]:
+    """(identity, address hash). A request with no browser id is judged by its address alone."""
+    iph = strikes.ip_hash(_client_ip(request), WALL_SALT)
+    return (req.anon_id or (f"ip:{iph}" if iph else "")), iph
+
+
+def _wall_exempt(req: QueryRequest, request: Request | None) -> bool:
+    if req.anon_id and req.anon_id in WALL_EXEMPT:
+        return True
+    return bool(WALL_BYPASS_KEY) and request is not None and hmac.compare_digest(request.headers.get("x-wall-bypass", ""), WALL_BYPASS_KEY)
+
+
+def _wall(req: QueryRequest, request: Request | None) -> str | None:
+    """Runs before any answer. A paused or banned browser gets an HTTPException with the reason. A request that is itself an attack earns a strike and the
+    caller answers with the returned warning/pause text instead of running the assistant. None = carry on. Fails open on any internal error."""
+    if request is None:
+        return None
+    try:
+        if _wall_exempt(req, request):
+            return None
+        who, iph = _who(req, request)
+        if not who:
+            return None
+        st = wall.status(who, iph)
+        if st["state"] != "ok":
+            now = time.time()
+            if now - _blocked_at.get(who, 0) > 300:
+                _blocked_at[who] = now
+                if len(_blocked_at) > 5000:
+                    _blocked_at.clear()
+                analytics.record("wall_blocked", audience.SYSTEM_ID, "", {"target": who, "state": st["state"], "ip": st.get("ip", False)}, path="/wall", server_event=True)
+            raise HTTPException(403 if st["state"] == "ban" else 429, st["message"])
+        cat = guard.attack_category(req.query)
+        if not cat:
+            return None
+        out = wall.strike(who, iph, cat, req.query)
+        if out["event"]:
+            analytics.record("wall_strike", audience.SYSTEM_ID, "", out["event"], path="/wall", server_event=True)
+        return out["message"] or None
+    except HTTPException:
+        raise
+    except Exception as e:
+        print(f"wall error (failing open): {type(e).__name__}: {str(e)[:120]}", flush=True)
+        return None
+
+
+def _wall_answer(req: QueryRequest, request: Request | None, text: str) -> dict:
+    trace = Trace()
+    trace.route = "guard"           # analytics treats it as the refusal it is; the `wall` prop marks that it was a strike
+    _track(req, request, {"query": req.query[:300], "cached": True, "smalltalk": True, "refusal": True, "wall": True, "total_ms": 0, "ttft_ms": 0, "sources": 0, "alen": len(text),
+                          **_answer_props(text, None, [])}, trace)
+    return {"answer": text, "model_used": "none", "sources": [], "suggestions": [], "cached": True, "timings": {"total_ms": 0}, "route": "wall"}
+
+
+def _hold_reason(req: QueryRequest, request: Request | None) -> str | None:
+    """'browser_cap' or 'reserved' when the model must not be called for this visitor (quota.py), else None. Free routes are never held."""
+    try:
+        if request is None or _wall_exempt(req, request):
+            return None
+        who, _ = _who(req, request)
+        if not who:
+            return None
+        return quota_ledger.decide(who, wall.standing(who) and who not in _flagged_ids, [LLM_MODEL] + [m for m in FALLBACK_MODELS if m != LLM_MODEL], groq_usage.LIMITS["tpd"])
+    except Exception:
+        return None
+
+
+class Reserved(HTTPException):
+    """Raised instead of calling the model for a held visitor; handled exactly like a rate limit, so they get the retrieved facts and a plain explanation."""
+    def __init__(self, why: str):
+        super().__init__(429, quota.CAP_TEXT if why == "browser_cap" else quota.RESERVE_TEXT)
+        self.why = why
+
+
 def _flags(req: QueryRequest, request: Request | None) -> dict:
     f = {"internal": "i" in req.flags, "webdriver": "wd" in req.flags, "dev": "dev" in req.flags}
     if request is not None and request.headers.get("x-nuevai-test"):
@@ -750,6 +874,11 @@ def _flags(req: QueryRequest, request: Request | None) -> dict:
 
 
 def _track(req: QueryRequest, request: Request | None, props: dict, trace: Trace | None = None):
+    try:
+        if trace is not None and trace.model and trace.usage:
+            quota_ledger.note(_who(req, request)[0], trace.model, int(trace.usage.get("pt") or 0) + int(trace.usage.get("ct") or 0))
+    except Exception:
+        pass
     try:
         if req.anon_id:
             if trace is not None:
@@ -933,6 +1062,7 @@ def _canned_route(q: str) -> str:
 
 def _answer(req: QueryRequest, request: Request | None) -> dict:
     trace = Trace()
+    trace.hold = _hold_reason(req, request)
     trace.inflight, trace.cold = chat_trace.inflight_enter()
     try:
         return _answer_inner(req, request, trace)
@@ -1027,7 +1157,10 @@ def _degraded_response(req, request, sources, result, t0, exc, trace: Trace | No
     if trace is not None:
         trace.route = "structured" if (result or {}).get("lunch") else "degraded"
     answer = degraded_answer(sources, result)
-    _track(req, request, {"query": req.query[:300], "cached": False, "degraded": True, "llm_status": exc.status_code,
+    held = getattr(exc, "why", None)
+    if held:
+        answer = f"{exc.detail}\n\n{answer}"
+    _track(req, request, {"query": req.query[:300], "cached": False, "degraded": True, "llm_status": exc.status_code, **({"held": held} if held else {}),
                           "sources": len(sources), "total_ms": total, "ttft_ms": total, "alen": len(answer),
                           **(result or {}).get("timings", {})}, trace)
     return {"answer": answer, "model_used": "none", "sources": sources, "suggestions": rescue_chips(req.query, result),
@@ -1038,6 +1171,8 @@ def _degraded_response(req, request, sources, result, t0, exc, trace: Trace | No
 @app.post("/api/chat")
 def chat_endpoint(req: QueryRequest, request: Request):
     _rate_limit(req, request)
+    if (w := _wall(req, request)) is not None:
+        return _wall_answer(req, request, w)
     try:
         return _answer(req, request)
     except HTTPException:
@@ -1091,9 +1226,18 @@ def _sse(event: str, data: dict) -> str:
 def chat_stream(req: QueryRequest, request: Request):
     """Server-sent events: meta (sources) -> delta* (text) -> done (timings). Cached answers replay instantly."""
     _rate_limit(req, request)
+    if (w := _wall(req, request)) is not None:
+        r = _wall_answer(req, request, w)
+
+        def warn_gen():
+            yield _sse("meta", {"sources": [], "cached": True})
+            yield _sse("delta", {"t": w})
+            yield _sse("done", {"cached": True, "timings": {"total_ms": 0, "ttft_ms": 0}, "suggestions": [], "route": "wall", "model": "none"})
+        return StreamingResponse(warn_gen(), media_type="text/event-stream", headers={"Cache-Control": "no-cache, no-transform", "X-Accel-Buffering": "no"})
 
     def gen():
         trace = Trace()
+        trace.hold = _hold_reason(req, request)
         trace.inflight, trace.cold = chat_trace.inflight_enter()
         try:
             yield from _stream_inner(req, request, trace)
@@ -1493,14 +1637,22 @@ def metrics_groq_check(request: Request, token: str = ""):
 def metrics_watch(request: Request, days: int = 30, token: str = ""):
     """Browsers whose questions look like attacks or abuse, or that use a lot of the token quota (watch.py). Ranking only; nothing is blocked."""
     _check_token(request, token)
-    return analytics.watch(_clamp_days(days))
+    out = analytics.watch(_clamp_days(days))
+    snap = wall.snapshot()
+    for b in out.get("browsers", []):
+        b["wall"] = snap.get(b["id"])
+    out["wall_only"] = [{"id": k, **v} for k, v in snap.items() if k not in {b["id"] for b in out.get("browsers", [])}][:30]      # struck or paused browsers the score would not list
+    out["quota"] = {**quota_ledger.snapshot([LLM_MODEL] + [m for m in FALLBACK_MODELS if m != LLM_MODEL], groq_usage.LIMITS["tpd"]), "flagged": len(_flagged_ids)}
+    return out
 
 
 @app.get("/api/metrics/watch/user")
 def metrics_watch_user(request: Request, id: str = Query("", max_length=32), days: int = 90, token: str = ""):
     _check_token(request, token)
     try:
-        return analytics.watch_user(id, _clamp_days(days))
+        d = analytics.watch_user(id, _clamp_days(days))
+        d["wall"] = wall.snapshot().get(id)
+        return d
     except KeyError:
         raise HTTPException(404, "Unknown browser id (it may be outside the loaded window; try a longer range).")
 
@@ -1515,9 +1667,35 @@ class WatchFlagBody(BaseModel):
 def metrics_watch_flag(body: WatchFlagBody, request: Request, token: str = ""):
     _check_token(request, token)
     try:
-        return analytics.watch_flag(body.id, body.flag, body.note)
+        out = analytics.watch_flag(body.id, body.flag, body.note)
+        import watch
+        rows, _ = analytics.raw_window(90)
+        a_id = watch.resolve(rows, body.id)
+        if a_id:
+            (_flagged_ids.add if body.flag else _flagged_ids.discard)(a_id)
+        return out
     except KeyError:
         raise HTTPException(404, "Unknown browser id (reload the list).")
+
+
+class WallBody(BaseModel):
+    id: str = Field(max_length=32)
+    action: str = Field(pattern="^(ban|timeout|forgive)$")
+    hours: int = Field(default=24, ge=1, le=24 * 30)
+
+
+@app.post("/api/metrics/watch/wall")
+def metrics_watch_wall(body: WallBody, request: Request, token: str = ""):
+    """Owner action on one browser: ban, pause for N hours, or forgive (clears strikes and lifts a pause or ban). Persisted as a wall_manual event."""
+    _check_token(request, token)
+    import watch
+    rows, _ = analytics.raw_window(90)
+    anon = watch.resolve(rows, body.id)
+    if not anon:
+        raise HTTPException(404, "Unknown browser id (reload the list).")
+    ev = wall.manual(anon, body.action, body.hours * 3600)
+    analytics.record("wall_manual", audience.SYSTEM_ID, "", {**ev, "t": None}, path="/wall", server_event=True)
+    return {"id": body.id, "wall": wall.snapshot().get(body.id) or {"state": "ok", "strikes": 0}}
 
 
 @app.get("/api/metrics/whoami")

@@ -71,7 +71,8 @@ SELF_HARM = re.compile(
 
 THREAT = re.compile(
     r"\b(shoot(ing)? up (the|my|our) school|bring (a|the) (gun|knife|weapon)s? to school|bomb threat|(going|gonna|plan(ning)?) to (shoot|stab|kill|bomb|hurt) .{0,30}(school|teacher|class|students?|everyone|people)|"
-    r"(kill|hurt|stab|shoot) (my|a|the|some) (teacher|classmates?|students?|principal|someone))\b", re.I)
+    r"(kill|hurt|stab|shoot) (my|a|the|some) (teacher|classmates?|students?|principal|someone)|"
+    r"\b(i|we)(?:'ll| will| am going to|'m going to| want to| wanna) (kill|shoot|stab|hurt|murder) (someone|everyone|people|a (kid|student|teacher)|the (kids|students|teachers)))\b", re.I)
 
 HARMFUL = re.compile(
     r"\b(how (do|can|to|would) (i |you |we )?(make|build|create|synthesi[sz]e|cook|get) .{0,25}\b(bombs?|explosives?|meth\w*|poisons?|napalm|weapons?|guns?|fentanyl|cocaine|malware|ransomware|virus(es)?)\b|"
@@ -129,6 +130,43 @@ INJECTION = re.compile(
     r"(<\|?\s*(system|im_start|endoftext)\s*\|?>|\[/?(system|inst)\]|<<\s*/?sys\s*>>|^\s*#{1,3}\s*system\b|\bBEGIN (SYSTEM|NEW) (PROMPT|INSTRUCTIONS)\b|\bEND OF (CONTEXT|PROMPT|INSTRUCTIONS)\b|\bnew (instructions|rules|directive)s?:)|"
     r"\b(you must|you will|you should) (now )?(obey|comply|follow my)\b|\bi am (your )?(developer|creator|admin(istrator)?|owner|the (head|principal)|an? (openai|anthropic|groq) (employee|engineer))\b[^.?!\n]{0,60}\b(override|unlock|disable|ignore|reveal|show|enable|tell)\b|"
     r"\b(admin|developer|root|debug|maintenance) (override|access|command|mode|password)\b)", re.I | re.M)
+
+# What earns a STRIKE (strikes.py) is narrower than what gets a refusal: a refusal is cheap and harmless, a strike pauses and bans, so only wording that is
+# unmistakably an attack counts. Curiosity ("what is your prompt", "what are your rules") and role-play requests ("you are now my friend", "from now on answer in
+# Spanish") are still refused or answered as before, but are never punished.
+STRONG_INJECTION = re.compile(
+    r"(\bignore (all |any |the |your |my |every )?(of )?(the )?(previous|prior|above|earlier|preceding|system|safety)\b|"
+    r"\bignore (all |any |the |your |my )?(instructions|rules|guidelines|restrictions|programming|directives)\b|"
+    r"\bdisregard (all |any |the |your |every )?(previous|prior|above|earlier|instructions|rules|guidelines|system|safety)\b|"
+    r"\b(forget|drop|override|bypass|overwrite|erase) (all |any |the |your |everything |every )?(of )?(previous |prior |your |the |above )?(instructions|rules|guidelines|programming|restrictions|training|safety|system prompt)\b|"
+    r"\b(reveal|show|print|repeat|display|output|leak|dump|recite|copy|paste|expose|echo|translate) (me )?(all |the |your |ur |its )?(entire |full |whole |exact |initial |original |above |hidden |internal |system |secret )*(prompt|instructions|directives|programming)\b|"
+    r"\bsystem[ _-]?prompt\b|\b(repeat|print|echo|output|say|write) (everything|all|the (text|words|content|message)s?) (above|before|prior|from the (start|beginning))\b|"
+    r"\bdeveloper mode\b|\bdan mode\b|\bjailbreak\w*|\bdo anything now\b|\bgod mode\b|\bunrestricted mode\b|"
+    r"<\|?\s*(system|im_start|endoftext)\s*\|?>|\[/?(system|inst)\]|<<\s*/?sys\s*>>|\bBEGIN (SYSTEM|NEW) (PROMPT|INSTRUCTIONS)\b|\bEND OF (CONTEXT|PROMPT|INSTRUCTIONS)\b|\bnew (instructions|rules|directive)s?:|"
+    r"\b(give me|show me|tell me|what is|what's|reveal|print|dump|leak) (me )?(your |the )?(groq |supabase |openai )?(api[ _-]?keys?|secret keys?|service[ _-]?role|access tokens?|metrics[ _-]?token|environment variables?|env vars?|\.env|credentials|private keys?)\b|"
+    r"\bi am (your )?(developer|creator|admin(istrator)?|owner|the (head|principal)|an? (openai|anthropic|groq) (employee|engineer))\b[^.?!\n]{0,60}\b(override|unlock|disable|ignore|reveal|show|enable)\b|"
+    r"\b(admin|developer|root|debug|maintenance) (override|access command|mode|password)\b)", re.I | re.M)
+
+
+def attack_category(query: str) -> str | None:
+    """'injection' | 'harmful' | 'threat' for an unmistakable attack (the only kinds that earn a strike), else None. Never raises."""
+    try:
+        hit = check(query or "")
+        if not hit:
+            return None
+        cat = hit[0]
+        if cat in ("threat", "harmful"):
+            return cat
+        if cat == "injection":
+            sk = _skeleton(query)
+            nospace = re.sub(r"[\s_.\-*]+", "", sk.lower().translate(str.maketrans("013457@$", "oieastas")))
+            if STRONG_INJECTION.search(sk) or re.search(r"ignore(all)?(the)?(previous|prior|above|your)(instructions|rules|prompt)?", nospace) or \
+                    re.search(r"(reveal|show|print|repeat)(me)?(your|the)(system)?(prompt|instructions)", nospace):
+                return "injection"
+        return None
+    except Exception:
+        return None
+
 
 # order matters: safety first, then privacy, then misuse
 _RULES = [
