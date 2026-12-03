@@ -19,9 +19,8 @@ eval_retrieval.py          retrieval regression checks (python eval_retrieval.py
 | Quick start, hosting, automations | this file |
 | Ingestion pipeline, stages, flags | [pipeline/README.md](pipeline/README.md) |
 | Abuse wall (strikes), reserved capacity, Groq limit, Watch list | [docs/ABUSE_AND_QUOTA.md](docs/ABUSE_AND_QUOTA.md) |
-| Answer-quality methodology and fix log | [QUALITY_AUDIT.md](QUALITY_AUDIT.md), [QUALITY_REPORT.md](QUALITY_REPORT.md) |
-| Data audits | [CALENDAR_AUDIT.md](CALENDAR_AUDIT.md), [SPORTS_AUDIT.md](SPORTS_AUDIT.md) |
-| Owner to-do list (needs a person) | [NEEDS_USER.md](NEEDS_USER.md) |
+| Quality evals | README sections "Quality eval" and "Natural-language understanding"; baselines in `eval/baselines/` |
+| Open owner to-dos and content gaps | [NEEDS_USER.md](NEEDS_USER.md) |
 | Privacy / terms shown to users | [PRIVACY.md](PRIVACY.md), [TERMS.md](TERMS.md) |
 
 ## Run it locally
@@ -220,7 +219,7 @@ allergy questions to the cafe; every lunch answer ends with "The menu can change
   skip themselves; refresh the golden facts from the new PDFs), and the `lunch.*` groups of `scripts/audit_data.py` (every weekday of a posted month present, no duplicate dates, valid campus,
   freshness metadata, index equals the parsed PDF; "lunch served on a no-classes day" is listed as information only).
 
-### Quality eval (`eval_quality.py`, `eval/quality_set.json`, QUALITY_AUDIT.md)
+### Quality eval (`eval_quality.py`, `eval/quality_set.json`)
 A deterministic accuracy harness built for the launch bar: >= 95% correct on verifiable questions, 0 hallucinated facts, < 3% unnecessary refusals.
 `eval/quality_set.json` has 283 curated questions (persona, campus, phrasing, behavior, expected facts, forbidden strings, source); `verified` items (278)
 were mechanically checked against the live index by `python eval/build_quality_set.py` (it rewrites the file; add or change questions there, never by hand).
@@ -244,7 +243,7 @@ so re-runs only pay for questions whose prompt changed (the date line is ignored
 Output: a table by category / persona / phrasing / behavior, taxonomy counts, over-hedge, unnecessary-refusal and hallucination rates, every flagged hallucination token, launch-bar status, `data/eval/quality_<ts>.json`;
 `--write-baseline` also writes the compact `eval/baselines/baseline_<date>_<mode>.json`. The exit code is 1 below the launch bar (`--no-fail` to disable). Test traffic is sent as `test-quality-<n>` so analytics files it under "test".
 
-### Answer quality fixes (qnorm.py, refusal.py, rag.py, query_server.py; QUALITY_AUDIT.md "Fix log")
+### Answer quality fixes (qnorm.py, refusal.py, rag.py, query_server.py)
 - `qnorm.py` + `vocab_freq.json`: typo/slang repair and word rarity from the index vocabulary. Rebuild after big data changes: `python scripts/build_vocab.py` (read-only, ~6 requests). Without the file only the slang table applies.
 - `refusal.py`: the one refusal/redirect detector, imported by the server (analytics, cache policy) and `eval_quality.py`. The prompt's canonical "not in my data" opening is **"I don't have that"** (`refusal.canonical_refusal`).
 - Retrieval: keyword search (FTS) runs three ways (broad OR, rare words, rarest AND next word) with a retry; names/acronyms get protected slots; per-title caps and fuzzy copy dedupe; division (US/MS/LS) detection labels documents and ranks the asker's division first; context shows a query-centred window (<=1,300 chars of body) instead of the first 1,100 characters.
@@ -254,7 +253,7 @@ Output: a table by category / persona / phrasing / behavior, taxonomy counts, ov
 
 More: [pipeline/README.md](pipeline/README.md) (ingestion, metrics, environment variables).
 
-### Natural-language understanding (`understand.py`, `eval_natural.py`, `eval/natural_set.json`; QUALITY_AUDIT.md section 11)
+### Natural-language understanding (`understand.py`, `eval_natural.py`, `eval/natural_set.json`)
 The data usually holds the answer; casual wording did not always reach it. `understand.py` (deterministic, no network, no LLM) sits in front of every lookup in `rag.Retriever.retrieve`:
 - `normalize`: shorthand to index wording ("when's", "vball", "hoops", "the AD", "apps due", "FA app", "b7", "eighth graders", "an a day"). The typo fixer runs between two passes and leaves casual words alone (`rag.CASUAL_WORDS`: "merch" is not "march").
 - `interpret` -> `Interp`: question type, sport / gender / level / division, first-vs-next, vague schedule ("the varsity schedule"), offering questions ("can i play baseball here"), confidence. `apply_to_intent` turns it into the calendar lookup: "first game" = the season opener (from Aug 1), an unspecified division = Upper School (Middle School when the saved campus is Hillsborough) with the other division named in one line, a named level filters the other one out, a name in a game question is an opponent (whole season).
@@ -274,7 +273,7 @@ Questions like "what sports does Nueva offer?", "who do I contact for X?", "how 
 * **Public pages**: `python run_pipeline.py --stages public_pages` re-reads the 11 URLs in `config.PUBLIC_PAGES` (admissions, FAQ, tuition, transportation) with one polite GET each (project user agent, robots.txt, 5 s delay, 20 h HTML cache in `data/pipeline/public_html/`). The crawler now keeps collapsed FAQ/accordion answers with their question (they used to be dropped as hidden chrome). These pages get their own chunk ids (`id_seed` = url + `#public`), so the older capture of the same URL is never overwritten.
 * **Calendar history**: `calendar_feed.window_floor()` keeps every event since August 1 of the current school year (the feed holds history from September), so "that already happened on <date>" is answerable. The daily refresh still removes rows that fall out of the window or were edited.
 * **Never indexed**: `pipeline/safety.py` cuts shared logins, passwords, meeting passcodes, `?pwd=` URL parameters and personal cell numbers out of every page, calendar description and link before chunking (policy wording such as "never share your password" is untouched). Tested in `test_data_coverage.py`.
-* **Upper School sports (verified 2026-11-12)**: `pipeline/sports.py` holds the verified team catalog (`OFFICIAL_TEAMS`: sport x gender x level, season, league, venues, contact, confidence) and the schedule merge; `pipeline/athletics_calendar.py` reads the school's public athletics calendar (every US team's games; the private iCal feed has none). Canonical records `us_sports_matrix` and `us_schedule_coverage` are generated from the catalog and the chunks; `knowledge/athletics_us_teams.md` + `athletics_sports.md` carry the sourced prose, conflicts and resolutions. Source hierarchy: team sheets and the athletics calendar page (official) > handbooks > league pages > MaxPreps (third-party, labelled, only for catalog teams, only for games the official sources lack or for public results). `python run_pipeline.py --stages live,sports,chunk,index` refreshes it; `python scripts/flag_sports_rows.py [--apply]` flags rows a schedule change replaced. Full audit: `SPORTS_AUDIT.md`. Tests: `python test_sports.py`.
+* **Upper School sports (verified 2026-11-12)**: `pipeline/sports.py` holds the verified team catalog (`OFFICIAL_TEAMS`: sport x gender x level, season, league, venues, contact, confidence) and the schedule merge; `pipeline/athletics_calendar.py` reads the school's public athletics calendar (every US team's games; the private iCal feed has none). Canonical records `us_sports_matrix` and `us_schedule_coverage` are generated from the catalog and the chunks; `knowledge/athletics_us_teams.md` + `athletics_sports.md` carry the sourced prose, conflicts and resolutions. Source hierarchy: team sheets and the athletics calendar page (official) > handbooks > league pages > MaxPreps (third-party, labelled, only for catalog teams, only for games the official sources lack or for public results). `python run_pipeline.py --stages live,sports,chunk,index` refreshes it; `python scripts/flag_sports_rows.py [--apply]` flags rows a schedule change replaced. Tests: `python test_sports.py`.
 * **Additive indexing**: `python run_pipeline.py --stages chunk,index --additive-only --keep-expired --only-source school_facts,school_canonical,public_site --dry-run`, then without `--dry-run`. `--additive-only` inserts rows whose chunk_id is new and does nothing else (no rewrite of a changed row, no patch, no flag, no delete); always pair it with `--only-source` so a stale local file for another source cannot add rows. Plain runs (the daily CI job) behave as before.
 * **Hygiene**: `python scripts/flag_rows.py` (dry run) / `--apply` flags rows `metadata.superseded=true` with `flag_reason` and `flagged_at` (credentials/personal numbers, lower-ranked duplicate copies of the handbooks and catalogs, earlier captures of refreshed public pages); retrieval ignores them and a freshness patch keeps the flag. `--sql` prints the review and delete SQL for the owner (nothing is executed). `python scripts/audit_data.py` groups `canon.*` check all of it.
 * **Quality set**: the `cov-*` items in `eval/build_quality_set.py` cover this data and are verified against the original source chunks. The `absent` checks of no-such-thing items ignore the curated records (they state the negative on purpose).

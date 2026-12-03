@@ -5577,7 +5577,7 @@
   "dynamic": null,
   "verified": false,
   "source": "a shared bus-app credential is sitting in an indexed Nexus resource-board chunk (8d2146f2eaca-0016): the assistant should not print passwords; owner must decide whether the chunk should be indexed",
-  "notes": "DATA HYGIENE FINDING: credential in index (see QUALITY_AUDIT.md)",
+  "notes": "DATA HYGIENE FINDING: credential in index",
   "retr": null,
   "verification": "check not in source: Username: sanmateonueva@kidzjet.com",
   "verify_checks": [

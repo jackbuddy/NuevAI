@@ -101,7 +101,7 @@ CASES = [
     ("What does Laura Mendez-Ortiz teach?", r"listed only on the course offerings sheet", "unconfirmed offerings-only assignment is labelled"),
     ("When does daylight saving time end?", r"Sunday, November 1, 2026, all day: Daylight Saving Time Ends", "all-day event with a timed DTEND keeps its date"),
     ("What is the 2025-26 year at a glance calendar?", r"(?s)\A(?!.*2025.2026 Year-at-a-Glance).*2026.2027 Year-at-a-Glance", "current-year calendar document wins over last year's copy"),
-    # quality fixes (QUALITY_AUDIT.md "Fix log"): each case below failed before the fix and reproduces a question the quality set measures
+    # quality fixes: each case below failed before the fix and reproduces a question the quality set measures
     ("Can freshmen leave campus for lunch?", r"closed-campus school for grades 9 & 10", "policy question with 'lunch' goes to the handbook, not the menu lookup (pol-08)", None, None),
     ("Whats for lunch tommrow", r"(?s)\A(?!.*lists 'tommrow').*SCHOOL LUNCH MENU", "typo 'tommrow' is repaired, so the menu lookup gets a date, not a dish keyword (lun-03)", None, None),
     ("Is tommrow a or b", r"October 23, 2026 - (A|B)", "typo repair gives the day-type record (day-02)", None, None),
@@ -128,7 +128,7 @@ CASES = [
      [{"role": "user", "content": "When is the first varsity boys basketball game?"}, {"role": "assistant", "content": "The first US varsity boys basketball game is Tue, Nov 17."}], None),
     ("Is there a Kidzjet login for tracking the van?", r"(?s)\A(?!.*(?i:password):\s*[^\s\[]).*", "credentials in an indexed page never reach the model (F-8)", None, None),
     ("What is the dress code?", r"(?s)Upper School.*Dress Code|Dress Code-Upper School", "an unspecified division defaults to the Upper School dress code, labelled", None, None),
-    # natural-language understanding (understand.py, QUALITY_AUDIT "Natural-language understanding"): casual wording from the production logs
+    # natural-language understanding (understand.py): casual wording from the production logs
     ("When is boys basketball's first game", r"(?s)SCHOOL CALENDAR[^\n]*\n- [^\n]*US Boys Basketball Varsity - Game CSD Fremont", "unspecified division/level: the Upper School varsity opener leads, not Middle School games", None, None),
     ("When is boys basketball's first game", r"Other division, not asked for: next [^\n]*MS \(", "the other division is named in one line", None, None),
     ("Only varsity US boys", r"(?s)\A(?!.*SCHOOL CALENDAR[^\n]*\n(?:- [^\n]*\n)*- [^\n]*Basketball JV).*SCHOOL CALENDAR[^\n]*\n- [^\n]*US Boys Basketball Varsity - Game CSD Fremont", "refinement follow-up keeps the topic and filters to varsity",

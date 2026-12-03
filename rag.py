@@ -121,7 +121,7 @@ SYNONYMS = {
     r"\bpre-?participation\b|\bsports physical\b|\bpaperwork\b.{0,40}\b(team|sport|athlet\w*)\b|\b(team|sport|athlet\w*)\b.{0,40}\b(paperwork|forms?|physical)\b": "pre-participation physical athletics forms clearance",
     r"\b(is|are) there\b.{0,40}\b(team|teams|sports?|varsity|jv|baseball|softball|football|hockey|wrestling|cheer\w*|lacrosse|rugby|basketball|b-?ball)\b|\b(do|does) (we|nueva|the school|you)( even)? (have|offer)\b.{0,40}\b(team|teams|sport|sports|baseball|softball|football|hockey|wrestling|cheer\w*|lacrosse|rugby|golf|swim\w*|track|tennis|volleyball|badminton|fencing)\b|\bwhat sports\b|\bsports (offered|available|does nueva)\b": "varsity offerings by season athletics teams no-cut limited-roster teams Fall Winter Spring",
     r"\bbus\b|\bbuses\b|\bshuttle\b|\bkidzjet\b|\bcaltrain\b": "transportation bus shuttle Kidzjet routes timetable ridership",
-    # everyday wording (natural-language pass, QUALITY_AUDIT "Natural-language understanding"): what people say -> what the documents say
+    # everyday wording (natural-language pass): what people say -> what the documents say
     r"\b(get|gets|getting|let|lets) out for (the )?summer\b|\bsummer (break|vacation) (start|begin)\w*\b|\bwhen does summer (start|begin)\b|\bend of the (school )?year\b|\b(school|the year|the school year) ends?\b(?! (today|tomorrow|at|on))": "last day of school 2026-27 school year first day last day",
     r"\b(off|out|break|vacation) (in|during|for|over) december\b|\bdecember (break|vacation)\b|\bchristmas (break|vacation)\b|\bholiday break\b": "Winter Break no school",
     r"\bsubject areas?\b|\bwhat subjects\b|\bacademic (areas|departments)\b": "departments Upper School course catalog Computer Science Economics English History Math Science",
