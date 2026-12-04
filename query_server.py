@@ -606,7 +606,7 @@ def _calendar_question(result: dict) -> bool:
     return False
 
 
-def degraded_answer(sources: list[dict], result: dict | None, reason: str = "llm") -> str:
+def degraded_answer(sources: list[dict], result: dict | None, reason: str = "llm", wait: float | None = None) -> str:
     """What to show when the model cannot write the answer: the parts of what we already retrieved that answer the question, as plain text
     and links. Only retrieved text (calendar lines for calendar questions, the teaching records, confirmed facts, the best passages of the
     top documents quoted as written, scrubbed like the model's context), never anything generated."""
@@ -615,7 +615,11 @@ def degraded_answer(sources: list[dict], result: dict | None, reason: str = "llm
         from rag import lunch_plain_answer          # exact records, no model needed: this answer is complete as it is
         return lunch_plain_answer(result["lunch"])
     import rag
-    lines = ["The AI service is busy right now, so here is what I found in the school's information; please ask again in a minute for a full answer."]
+    if reason == "limit":
+        again = f"; it frees up in {_human_wait(wait)}" if wait else ""
+        lines = [f"**Limit reached.** All the free AI capacity is used up for now{again}. Here is what I found in the school's information; ask again then for a full answer."]
+    else:
+        lines = ["The AI service isn't responding right now, so here is what I found in the school's information; please ask again in a minute for a full answer."]
     query = result.get("resolved") or (getattr(result.get("interp"), "text", "") or "")
     shown = False
     if _calendar_question(result):
@@ -681,6 +685,56 @@ def _retry_after(text: str) -> float:
     return (int(mins or 0) * 60) + (float(val) / 1000 if unit == "ms" else float(val))
 
 
+_cooldown: dict[str, tuple[float, str | None]] = {}      # model -> (until, which limit): a model Groq just refused is skipped while a sibling can answer
+COOLDOWN_MAX_S = 300                                     # re-probe at least this often, so a model that recovered early is not ignored for long
+
+
+def _cooling(model: str, now: float | None = None) -> tuple[float, str | None]:
+    until, lim = _cooldown.get(model, (0.0, None))
+    left = until - (now if now is not None else time.time())
+    return (left, lim) if left > 0 else (0.0, None)
+
+
+def _limit_wait(trace: Trace | None) -> float | None:
+    """When every model the chain tried was refused for a rate limit: the shortest wait Groq asked for (seconds), else None."""
+    atts = getattr(trace, "attempts", None) or []
+    if not atts or any(a.get("k") != "rate_limit" for a in atts if a.get("o") != "ok"):
+        return None
+    if any(a.get("o") == "ok" for a in atts):
+        return None
+    ras = [a["ra"] for a in atts if a.get("ra")]
+    return min(ras) if ras else 0.0
+
+
+def _human_wait(secs: float | None) -> str:
+    if not secs:
+        return ""
+    if secs < 90:
+        return "under a minute"
+    if secs < 5400:
+        return f"about {round(secs / 60)} minutes"
+    return f"about {round(secs / 3600)} hours"
+
+
+def switch_notice(trace: Trace | None, used: str | None) -> str:
+    """One plain sentence for the visitor when a backup model wrote the answer ('' when the main model did, or nothing is known)."""
+    try:
+        first = getattr(trace, "requested_model", None)
+        if not trace or not used or used == "none" or not first or used == first:
+            return ""
+        failed = [a for a in trace.attempts if a.get("o") != "ok" and a.get("m") == first]
+        lims = {a.get("lim") for a in failed if a.get("k") == "rate_limit"}
+        if lims & {"TPD", "RPD"}:
+            why = "The main model's daily limit is reached"
+        elif any(a.get("k") == "rate_limit" for a in failed):
+            why = "The main model hit its per-minute limit"
+        else:
+            why = "The main model isn't responding"
+        return f"{why}, so I switched to a backup model for this answer."
+    except Exception:
+        return ""
+
+
 def _create(msgs, model: str, stream: bool, _round: int = 0, trace: Trace | None = None, boost: bool = False):
     """Groq call that moves to the next model on rate limits, missing models, overload or timeouts (each model has its
     own token budget). If every model is rate limited it waits the few seconds Groq asks for and tries once more,
@@ -692,7 +746,14 @@ def _create(msgs, model: str, stream: bool, _round: int = 0, trace: Trace | None
     deadline = time.time() + LLM_BUDGET_S
     if trace is not None and trace.requested_model is None:
         trace.requested_model = model
-    for m in [model] + [x for x in FALLBACK_MODELS if x != model]:
+    chain = [model] + [x for x in FALLBACK_MODELS if x != model]
+    for m in chain:
+        cool, cool_lim = _cooling(m)
+        if cool and any(not _cooling(x)[0] for x in chain if x != m):
+            if trace is not None:
+                trace.attempt(m, "skipped", None, "rate_limit", 0, cool, lim=cool_lim)       # refused moments ago: do not spend a call on it
+            waits.append(cool)
+            continue
         left = deadline - time.time()
         if left < 2 and last is not None:
             print("LLM time budget used up; giving up", flush=True)
@@ -716,6 +777,7 @@ def _create(msgs, model: str, stream: bool, _round: int = 0, trace: Trace | None
             all_rate_limited &= e.status_code == 429
             if e.status_code == 429 and ra > 0:
                 waits.append(ra)
+                _cooldown[m] = (time.time() + min(ra, COOLDOWN_MAX_S), lim.get("code"))
             print(f"LLM {m} unavailable (HTTP {e.status_code}); trying next model", flush=True)
         except APIConnectionError as e:
             last, all_rate_limited = e, False
@@ -1136,6 +1198,8 @@ def _answer_inner(req: QueryRequest, request: Request | None, trace: Trace) -> d
     timings = {**result["timings"], "llm_ms": round((time.time() - t_llm) * 1000), "total_ms": round((time.time() - t0) * 1000)}
     limited = refusal.is_limited(answer)
     payload = {"answer": answer, "model_used": model, "sources": sources, "suggestions": suggestions_for(result, req.query, req.grade, req.history, limited=limited)}
+    if (note := switch_notice(trace, model)):
+        payload["notice"] = note
     if key and sources:       # never cache an answer that had nothing behind it (_cache_put also skips refusals and trims non-primary answers)
         intent = result["intent"]
         _cache_put(req, key, payload, intent)
@@ -1179,7 +1243,8 @@ def _degraded_response(req, request, sources, result, t0, exc, trace: Trace | No
     total = round((time.time() - t0) * 1000)
     if trace is not None:
         trace.route = "structured" if (result or {}).get("lunch") else "degraded"
-    answer = degraded_answer(sources, result)
+    wait = _limit_wait(trace)
+    answer = degraded_answer(sources, result, "limit" if wait is not None else "llm", wait)
     held = getattr(exc, "why", None)
     if held:
         answer = f"{exc.detail}\n\n{answer}"
@@ -1316,6 +1381,8 @@ def _stream_inner(req: QueryRequest, request: Request, trace: Trace):
         try:
             stream, model = _create(msgs, model, stream=True, trace=trace)
             trace.model = model
+            if (note := switch_notice(trace, model)):
+                yield _sse("notice", {"text": note, "model": model})
         except HTTPException as e:
             if e.status_code not in (429, 503):
                 raise

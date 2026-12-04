@@ -97,6 +97,12 @@ Reads `x-ratelimit-*` response headers and parses 429 messages ("Limit N, Used M
 per day is not in the headers, so the daily figure is the setting `GROQ_LIMIT_TPD` (default 200,000; `GROQ_LIMIT_TPM` 8,000; `GROQ_LIMIT_RPD`
 1,000). Change them if Groq changes the plan. `POST /api/metrics/groq-check` sends a 1-token probe to each model (at most one every 20 seconds).
 
+## Model switching on a limit (`query_server._create`)
+On a 429 the model is put on a cooldown (`_cooldown`, the wait Groq asked for, capped at 300 s) and skipped while another model in the chain is not cooling.
+When a backup model answers, `switch_notice` sends one sentence to the client (SSE `notice` event, or `notice` in the JSON reply) saying whether the main model's
+daily or per-minute limit was reached. When every model was refused for a rate limit, the degraded answer starts with **Limit reached** and the shortest wait
+Groq reported; other failures keep the "isn't responding" wording. The cooldown is in memory only.
+
 ## Watch list scoring (`watch.py`)
 Ranks browsers to look at; it never blocks anyone by itself. Score = guard-category weights (injection/threat 5, harmful 4, student-info 4, staff-info 3,
 homework 1, self-harm 0) + odd refusals + burst (10 questions in 10 min) + long questions + repeats + rate-limit hits + token share. Watch at 5, high at 10.

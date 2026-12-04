@@ -201,6 +201,7 @@ export function ChatView({ pendingAsk, onAskConsumed, onOpenCalendar, onOpenReso
         try {
           await streamChat(q, history, {
             onMeta: (m) => { srcs = m.sources; patch((x) => ({ ...x, sources: m.sources, cached: m.cached })); },
+            onNotice: (text) => { patch((x) => ({ ...x, notice: text })); },
             onDelta: (t) => { if (!first) { first = performance.now() - t0; setWaking(false); } acc += t; patch((x) => ({ ...x, content: x.content + t })); },
             onReplace: (t) => { acc = t; patch((x) => ({ ...x, content: t })); },
             onDone: (d) => { done = d; setAnnounce('Answer ready'); logAnswer({ id: aId, role: 'assistant', content: acc, query: q, degraded: !!d.degraded, cached: d.cached, sources: srcs, ms: Math.round(first) }); patch((x) => ({ ...x, streaming: false, cached: d.cached, degraded: !!d.degraded, suggestions: d.suggestions ?? [], ms: Math.round(first), totalMs: Math.round(performance.now() - t0) })); },
@@ -468,6 +469,9 @@ function Bubble({ m, onPatch, waking, onRetry, onOpenCalendar, onHome }: { m: Me
     <div className="animate-rise flex gap-3">
       <div className="mt-0.5 shrink-0"><Logo size={26} /></div>
       <div className="min-w-0 flex-1">
+        {m.notice && !m.error && (
+          <p role="status" className="ink-2 mb-2 flex items-start gap-1.5 rounded-xl bg-brand-50 px-3 py-2 text-xs leading-snug"><Info className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden />{m.notice}</p>
+        )}
         {m.error ? (
           <div className="rounded-2xl border border-brand-200 bg-brand-50 p-4 text-sm">
             <p className="text-brand-800">{m.content}</p>

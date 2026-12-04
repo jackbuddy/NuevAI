@@ -27,6 +27,7 @@ def fresh():
     qs.quota_ledger = qs.quota.Quota()
     qs._flagged_ids.clear()
     qs._hits.clear()
+    qs._cooldown.clear()
     qs._lunch_hits.clear()
     lunchline._cache.update(t=0.0, data=None)
 

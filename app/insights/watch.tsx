@@ -115,7 +115,8 @@ function HistoryButton({ id, onOpen }: { id: string; onOpen: (id: string) => voi
   );
 }
 
-const LEVEL: Record<string, { label: string; tone: 'bad' | 'warn' | 'info' }> = { high: { label: 'High', tone: 'bad' }, watch: { label: 'Watch', tone: 'warn' }, flagged: { label: 'Flagged', tone: 'info' } };
+const LEVEL: Record<string, { label: string; tone: 'bad' | 'warn' | 'info' | 'neutral' }> = { high: { label: 'High', tone: 'bad' }, watch: { label: 'Watch', tone: 'warn' }, flagged: { label: 'Flagged', tone: 'info' }, normal: { label: 'Named', tone: 'neutral' } };
+const levelOf = (l: string) => LEVEL[l] ?? LEVEL.normal;     // an unknown level must never crash the table
 
 export function WatchList({ api, days }: Ctx) {
   const [w, setW] = useState<any>(null);
@@ -143,7 +144,7 @@ export function WatchList({ api, days }: Ctx) {
         <SimpleTable empty="No browser stands out." head={['History', 'Level', 'Wall', 'Score', 'Questions', 'Tokens', 'Share', 'Signals', 'Examples']}
           rows={w.browsers.map((b: any) => {
             const sig = [...Object.entries(b.signals.guard).map(([k, n]) => `${w.labels[k] ?? k} ×${n}`), b.signals.refused_other ? `refused ×${b.signals.refused_other}` : '', b.signals.burst ? 'burst' : '', b.signals.repeated_questions ? 'repeats' : '', b.signals.rate_limited ? `rate-limited ×${b.signals.rate_limited}` : ''].filter(Boolean);
-            return [<span key="i"><HistoryButton id={b.id} onOpen={setOpen} />{b.name && <span className="mt-1 block text-xs font-semibold">{b.name}</span>}</span>, <Pill key="l" tone={LEVEL[b.level].tone}>{LEVEL[b.level].label}</Pill>, <WallPill key="w" w={b.wall} />, b.score, fmtInt(b.questions), fmtInt(b.tokens), fmtPct(b.signals.token_share),
+            return [<span key="i"><HistoryButton id={b.id} onOpen={setOpen} />{b.name && <span className="mt-1 block text-xs font-semibold">{b.name}</span>}</span>, <Pill key="l" tone={levelOf(b.level).tone}>{levelOf(b.level).label}</Pill>, <WallPill key="w" w={b.wall} />, b.score, fmtInt(b.questions), fmtInt(b.tokens), fmtPct(b.signals.token_share),
               <span key="s" className="block max-w-xs whitespace-normal text-xs">{sig.join(' · ') || '—'}{b.note ? <em> — {b.note}</em> : null}</span>,
               <span key="x" className="ink-2 block max-w-xs whitespace-normal text-xs">{b.samples.map((s: string) => `“${s}”`).join(' ')}</span>];
           })} />

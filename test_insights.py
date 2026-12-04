@@ -418,6 +418,7 @@ check("instrumentation: provider token usage when streamed", p["tok_src"] == "ap
 check("instrumentation: stage timings, load, topic, answer length", p["embed_ms"] == 11 and p["vector_ms"] == 22 and p["inflight"] == 1 and "rss_mb" in p and p["topic"] and p["alen"] > 0 and p["sources"] == 1 and "up_s" in p)
 check("instrumentation: first request after boot is cold, the next is warm", p["cold"] in (True, False))
 k0 = len(chat_props())
+qs._cooldown.clear()
 qs.groq_client = FakeGroq(lambda m, s: stream_with_usage(usage=False) if s else None)
 client.post("/api/chat/stream", json=body("When is the next break after the 2026 winter term?"), headers=HDR)
 p2 = chat_props()[-1]

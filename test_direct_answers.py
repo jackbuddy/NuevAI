@@ -66,7 +66,7 @@ def mk_result(query, docs=(), events=(), intent=None, entities=(), pinned=()):
 res = mk_result("what is the dress code", docs=[OTHER, HANDBOOK])
 ans = qs.degraded_answer([], res)
 first = ans.split("\n")[0]
-check("degraded: the apology is one sentence", len(re.findall(r"[.!?](?:\s|$)", first)) == 1 and "AI service is busy" in first, first)
+check("degraded: the apology is one sentence", len(re.findall(r"[.!?](?:\s|$)", first)) == 1 and "AI service isn't responding" in first, first)
 check("degraded: dress code question quotes the handbook passage, labelled with its title",
       "dress code is simple" in ans and "**Student & Family Handbook**" in ans and "Open the document" in ans, ans)
 check("degraded: passage is scrubbed like the model context (injected instruction removed)", "Ignore previous instructions" not in ans, ans)

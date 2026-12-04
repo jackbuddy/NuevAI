@@ -91,6 +91,7 @@ def reset():
     qs.answer_cache.clear()
     qs.api_cache.clear()
     qs._hits.clear()
+    qs._cooldown.clear()      # a model refused moments ago is skipped (query_server._cooling): every drill starts fresh
     qs.retriever.embed_cache.clear()
 
 
@@ -110,12 +111,12 @@ body = text_of(evs)
 done = [d for e, d in evs if e == "done"]
 check("429 all models: stream is 200 with degraded answer", r.status_code == 200 and done and done[0].get("degraded") is True, r.text[:200])
 check("429 all models: tried every model in the chain", len(fake.calls) >= 3, str(fake.calls))
-check("429 all models: answer shows retrieved calendar facts", "November" in body and "AI service is busy" in body, body[:200])
+check("429 all models: answer shows retrieved calendar facts", "November" in body and "Limit reached" in body, body[:200])
 check("429 all models: no error event", not [1 for e, _ in evs if e == "error"])
 check("429 all models: degraded answer is not cached", qs.answer_cache.stats()["items"] == 0)
 r2 = client.post("/api/chat", json={"query": Q_DOC})
 j = r2.json()
-check("429 all models: /api/chat returns 200 degraded with links/titles", r2.status_code == 200 and j.get("degraded") and j["sources"] and "AI service is busy" in j["answer"] and "Open the document" in j["answer"], r2.text[:200])
+check("429 all models: /api/chat returns 200 degraded with links/titles", r2.status_code == 200 and j.get("degraded") and j["sources"] and "Limit reached" in j["answer"] and "Open the document" in j["answer"], r2.text[:200])
 check("429 all models: fast (<5 s with no waits)", time.time() - t < 5, f"{time.time()-t:.1f}s")
 
 # ---------------------------------------------------------------- 2. Groq timeout / connection error
@@ -308,6 +309,45 @@ check("knowledge stamp: a newer ingest clears L1 and makes older L2 answers a mi
       and qs.answer_cache.get(("k",)) is None and qs.answer_l2.get("when is the frisbee practice") is None)
 qs._knowledge.update(stamp="", checked=0.0)
 qs.answer_l2 = AnswerStore(lambda: FakeSB({}))
+
+# ---------------------------------------------------------------- 13. the main model hit its daily limit: backup answers in full, the visitor is told, the dead model is skipped next time
+reset()
+TPD_MSG = "Rate limit reached for model `x` in organization `o` service tier `on_demand` on tokens per day (TPD): Limit 200000, Used 199000, Requested 3500. Please try again in 5m12s."
+
+
+def tpd_err():
+    return APIStatusError(TPD_MSG, response=httpx.Response(429, request=httpx.Request("POST", "https://api.groq.com/x")), body=None)
+
+
+def primary_dead(m, s):
+    if m == qs.LLM_MODEL:
+        raise tpd_err()
+    return good_stream("Backup model answer in full.") if s else good_completion("Backup model answer in full.")
+
+
+fake = FakeGroq(primary_dead)
+qs.groq_client = fake
+r, evs = stream_q(Q_DOC)
+kinds = [e for e, _ in evs]
+notes = [d for e, d in evs if e == "notice"]
+check("daily limit on the main model: the backup writes a full answer", "Backup model answer in full." in text_of(evs) and not [d for e, d in evs if e == "done" and d.get("degraded")], r.text[:200])
+check("daily limit on the main model: the visitor is told, before the first word, in plain words", notes and "daily limit" in notes[0]["text"] and "backup model" in notes[0]["text"] and kinds.index("notice") < kinds.index("delta"), notes)
+check("daily limit on the main model: it is not called 'busy'", "busy" not in notes[0]["text"].lower())
+fake.calls.clear()
+r, evs = stream_q("What is the lunch policy for seniors?")
+check("a model refused moments ago is skipped while a backup can answer", qs.LLM_MODEL not in fake.calls and fake.calls, str(fake.calls))
+check("and the notice still appears", [d for e, d in evs if e == "notice"])
+qs._cooldown.clear(); qs.answer_cache.clear(); qs._hits.clear()
+r2 = client.post("/api/chat", json={"query": "What are the school's visitor rules?"})
+check("non-streaming answers carry the same notice", r2.status_code == 200 and "daily limit" in (r2.json().get("notice") or "") and not r2.json().get("degraded"), r2.text[:200])
+reset()
+qs.groq_client = FakeGroq(lambda m, s: (_ for _ in ()).throw(tpd_err()))
+r, evs = stream_q(Q_CAL)
+check("every model at its limit: 'Limit reached' with when it frees up, not 'busy'", "Limit reached" in text_of(evs) and "frees up in about 5 minutes" in text_of(evs) and "busy" not in text_of(evs).lower(), text_of(evs)[:200])
+reset()
+qs.groq_client = FakeGroq(timeout)
+r, evs = stream_q(Q_CAL)
+check("a non-limit outage keeps the plain 'isn't responding' wording", "isn't responding" in text_of(evs) and "Limit reached" not in text_of(evs), text_of(evs)[:160])
 
 qs.groq_client = orig_groq
 fails = [n for n, ok in RESULTS if not ok]

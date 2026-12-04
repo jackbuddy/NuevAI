@@ -61,7 +61,9 @@ Everything is optional except the first three. "Unset" shows what the system doe
 
 **What a visitor gets when things fail** (no choice made, no error page): a model failure or timeout -> next fallback model -> a degraded answer built from
 retrieved text with Try again / calendar chips; a held browser (quota) -> the same degraded answer plus an explanation; refused or hedged answers are never
-cached; answers from a non-primary model are cached 5 min in memory only. Details: [docs/ABUSE_AND_QUOTA.md](docs/ABUSE_AND_QUOTA.md).
+cached; answers from a non-primary model are cached 5 min in memory only. When a backup model writes the answer the visitor sees a one-line notice
+("The main model's daily limit is reached, so I switched to a backup model for this answer."); a model Groq just refused is skipped for up to 5 minutes while a
+sibling can answer; if every model is at its limit the degraded answer opens with **Limit reached** and how long until it frees up. Details: [docs/ABUSE_AND_QUOTA.md](docs/ABUSE_AND_QUOTA.md).
 
 **Sessions and memory:** there are no accounts. The browser keeps in localStorage a random `anon_id` (`nuevai.uid`), the conversation (`nuevai.chat.v2`), the grade/campus choice (`nuevai.grade`) and calendar filters; the server stores no conversation state, only the anonymous analytics events. Server memory (wall state, quota ledger, caches) is rebuilt or refilled after a restart; the wall is replayed from analytics events.
 
