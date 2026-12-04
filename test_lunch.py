@@ -450,7 +450,7 @@ deg = qs.degraded_answer([], R.retrieve("what's for lunch today", [], today=T, c
 check("degraded answer for lunch is the exact records plus the note", "san_mateo soup 20" in deg and deg.rstrip().endswith(lunch.NOTE) and "trouble" not in deg, deg)
 sug = qs.suggestions_for(R.retrieve("what's for lunch", [], today=T), "what's for lunch")
 check("suggestions: lunch gets lunch follow-ups", sug and all("query" in s for s in sug) and any("lunch" in s["query"].lower() for s in sug), sug)
-check("persona: lunch style rule present, with the exact note", "Lunch and cafe menu questions" in qs.SYSTEM_PERSONA and lunch.NOTE in qs.SYSTEM_PERSONA)
+check("persona: lunch style rule present, with the exact note", "Lunch and cafe menu questions" in (_lp := qs.persona_for("x", {"lunch": {"k": 1}})) and lunch.NOTE in _lp and "Lunch and cafe menu questions" not in qs.persona_for("x", {}))
 
 # ------------------------------------------------------------------ endpoint
 from fastapi.testclient import TestClient

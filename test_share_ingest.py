@@ -811,8 +811,8 @@ email_row = row("email-1-000", "Early dismissal", "x", "2026-10-27", source="ema
 ctx2, _ = rag.build_context({"events": [], "intent": None, "docs": [email_row], "pinned": [], "entities": []})
 check("retrieval: the school-email label is unchanged", "[School email, sent Oct 27, 2026]" in ctx2)
 import query_server
-check("prompt: the freshness/source rules cover shared sheets and docs (newest wins, name the file and its update date, no owner/address)", "[Shared sheet:" in query_server.SYSTEM_PERSONA and "updated Nov 10" in query_server.SYSTEM_PERSONA
-      and "never an owner or address" in query_server.SYSTEM_PERSONA)
+check("prompt: the freshness/source rules cover shared sheets and docs (newest wins, name the file and its update date, no owner/address)", "[Shared sheet:" in (_p := query_server.persona_for("[Shared sheet: t, updated Nov 10] x")) and "updated Nov 10" in _p
+      and "never an owner or address" in _p)
 
 
 def ev(cid, summary, day, kind="game", src_date="2026-11-01", modified=None, superseded=False):

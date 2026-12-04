@@ -399,7 +399,7 @@ ctx, sources = rag.build_context({"events": [], "intent": None, "docs": [new, do
 check("context labels emails like [School email, sent Oct 27, 2026]", "[School email, sent Oct 27, 2026] Title: Early dismissal" in ctx and "OUTDATED" not in ctx.split("---")[0], ctx[:300])
 check("sources list carries the title only (no sender)", sources[0]["title"] == "Early dismissal" and sources[0]["type"] == "email" and "@" not in repr(sources))
 import query_server
-check("persona: emails are recent official updates, newest wins, no addresses", "[School email, sent <date>]" in query_server.SYSTEM_PERSONA and "Never reveal an email address" in query_server.SYSTEM_PERSONA)
+check("persona: emails are recent official updates, newest wins, no addresses", "[School email, sent <date>]" in (_p := query_server.persona_for("[School email, sent Oct 28] x")) and "Never reveal an email address" in _p and "[School email" not in query_server.persona_for("plain context"))
 
 # --- remove tool ----------------------------------------------------------------------------------------------------
 sys.path.insert(0, str(Path(__file__).resolve().parent / "scripts"))
